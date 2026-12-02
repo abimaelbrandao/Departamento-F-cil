@@ -2469,7 +2469,37 @@
       "diasGozados": 0,
       "saldoDiasRestantes": 30,
       "status": "VENCENDO",
-      "programacoes": []
+      "programacoes": [
+        {
+          "id": "prog-1796231721444",
+          "dataInicio": "2026-05-20",
+          "dataFim": "2026-06-18",
+          "diasGozo": 30,
+          "abonoPecuniario": false,
+          "diasAbono": 0,
+          "adiantamento13": false,
+          "competenciaApropriacao": [
+            "05/2026",
+            "06/2026"
+          ],
+          "diasMes1": {
+            "competencia": "05/2026",
+            "dias": 12,
+            "valorProporcional": 2453.33
+          },
+          "diasMes2": {
+            "competencia": "06/2026",
+            "dias": 18,
+            "valorProporcional": 3680
+          },
+          "totalBruto": 6133.33,
+          "inssFerias": 660.18,
+          "irrfFerias": 382.25,
+          "valorLiquido": 5090.9,
+          "status": "SOLICITADA",
+          "dataLimitePagamento": "2026-05-18"
+        }
+      ]
     },
     {
       "id": "fer-beatriz",

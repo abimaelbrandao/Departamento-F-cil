@@ -1830,67 +1830,165 @@ app.use((req, res, next) => {
 
   // Férias: Consulta e Programação
   app.get('/api/ferias/:empresaId', (req, res) => {
-    const { empresaId } = req.params;
-    const list = db.ferias.filter(f => f.empresaId === empresaId);
-    res.json(list);
+    try {
+      const { empresaId } = req.params;
+      if (!Array.isArray(db.ferias)) db.ferias = [];
+      const list = db.ferias.filter(f => f && f.empresaId === empresaId);
+      res.json(list);
+    } catch (err: any) {
+      console.error('Erro ao listar férias:', err);
+      res.status(500).json({ error: err?.message || 'Erro interno ao consultar férias.' });
+    }
   });
 
   app.post('/api/ferias/programar', (req, res) => {
-    const { empregadoId, dataInicio, diasGozo, abonoPecuniario, adiantamento13 } = req.body;
-    const emp = db.empregados.find(e => e.id === empregadoId);
-    if (!emp) return res.status(404).json({ error: 'Empregado não encontrado' });
-
-    const calculo = calcularFeriasComApropriacao(emp, dataInicio, diasGozo, abonoPecuniario, adiantamento13);
-
-    let registro = db.ferias.find(f => f.empregadoId === empregadoId);
-    if (!registro) {
-      registro = {
-        id: `fer-${empregadoId}`,
+    try {
+      const body = req.body || {};
+      const {
         empregadoId,
-        empresaId: emp.empresaId,
-        periodoAquisitivoInicio: '2024-05-01',
-        periodoAquisitivoFim: '2025-04-30',
-        periodoConcessivoFim: '2026-04-30',
-        saldoDiasDireito: 30,
-        faltasInjustificadas: 0,
-        diasGozados: 0,
-        saldoDiasRestantes: 30,
-        status: 'PROGRAMADA',
-        programacoes: [],
+        dataInicio,
+        diasGozo,
+        abonoPecuniario,
+        adiantamento13,
+        empregado,
+        empresa,
+        faltasInjustificadas,
+        periodoFerias: periodoPayload,
+      } = body;
+
+      if (!empregadoId || typeof empregadoId !== 'string') {
+        return res.status(400).json({ error: 'Identificação do colaborador é obrigatória para programar férias.' });
+      }
+
+      const dataInicioStr = String(dataInicio || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dataInicioStr)) {
+        return res.status(400).json({ error: 'Informe uma data de início válida no formato AAAA-MM-DD.' });
+      }
+      const [yIni, mIni, dIni] = dataInicioStr.split('-').map(Number);
+      const dtCheck = new Date(yIni, mIni - 1, dIni);
+      if (
+        Number.isNaN(dtCheck.getTime()) ||
+        dtCheck.getFullYear() !== yIni ||
+        dtCheck.getMonth() !== mIni - 1 ||
+        dtCheck.getDate() !== dIni
+      ) {
+        return res.status(400).json({ error: 'Data de início das férias inválida no calendário.' });
+      }
+
+      sincronizarContextoEmpresaEmpregados(empresa, empregado);
+
+      let emp = db.empregados.find(e => e.id === empregadoId);
+      if (!emp && empregado && empregado.id === empregadoId) {
+        emp = empregado as Empregado;
+        db.empregados.push(emp);
+      }
+      if (!emp) {
+        return res.status(404).json({ error: 'Empregado não encontrado para programação de férias.' });
+      }
+
+      if (!Array.isArray(db.ferias)) db.ferias = [];
+
+      const diasSolicitados = Math.min(30, Math.max(1, parseNumeroSeguro(diasGozo, 30)));
+      let registro = db.ferias.find(f => f && f.empregadoId === empregadoId);
+      const faltas = Math.max(
+        0,
+        Math.floor(parseNumeroSeguro(faltasInjustificadas ?? registro?.faltasInjustificadas ?? periodoPayload?.faltasInjustificadas, 0))
+      );
+
+      const calculo = calcularFeriasComApropriacao(
+        emp,
+        dataInicioStr,
+        diasSolicitados,
+        Boolean(abonoPecuniario),
+        Boolean(adiantamento13),
+        faltas
+      );
+
+      if (!registro) {
+        const formatIsoLocal = (dt: Date) =>
+          `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+
+        const admStr = String(emp.dataAdmissao || '2024-05-01').trim();
+        const admMatch = admStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        const admAno = admMatch ? Number(admMatch[1]) : 2024;
+        const admMes = admMatch ? Number(admMatch[2]) - 1 : 4;
+        const admDia = admMatch ? Number(admMatch[3]) : 1;
+
+        const aqInicioDate = new Date(admAno, admMes, admDia);
+        const aqFimDate = new Date(admAno + 1, admMes, admDia - 1);
+        const concFimDate = new Date(admAno + 2, admMes, admDia - 1);
+
+        registro = {
+          id: periodoPayload?.id || `fer-${empregadoId}`,
+          empregadoId,
+          empresaId: emp.empresaId,
+          periodoAquisitivoInicio: periodoPayload?.periodoAquisitivoInicio || formatIsoLocal(aqInicioDate),
+          periodoAquisitivoFim: periodoPayload?.periodoAquisitivoFim || formatIsoLocal(aqFimDate),
+          periodoConcessivoFim: periodoPayload?.periodoConcessivoFim || formatIsoLocal(concFimDate),
+          saldoDiasDireito: calculo.diasDireitoCLT || 30,
+          faltasInjustificadas: faltas,
+          diasGozados: 0,
+          saldoDiasRestantes: calculo.diasDireitoCLT || 30,
+          status: 'PROGRAMADA',
+          programacoes: Array.isArray(periodoPayload?.programacoes) ? [...periodoPayload.programacoes] : [],
+        };
+        db.ferias.push(registro);
+      }
+
+      if (!Array.isArray(registro.programacoes)) {
+        registro.programacoes = [];
+      }
+
+      const novaProg = {
+        id: `prog-${Date.now()}`,
+        dataInicio: calculo.dataInicioNormalizada || dataInicioStr,
+        dataFim: calculo.dataFim,
+        diasGozo: calculo.diasGozo,
+        abonoPecuniario: Boolean(abonoPecuniario),
+        diasAbono: calculo.diasAbono,
+        adiantamento13: Boolean(adiantamento13),
+        competenciaApropriacao: calculo.atravessaMeses && calculo.apropriacao.mes2
+          ? [calculo.apropriacao.mes1.competencia, calculo.apropriacao.mes2.competencia]
+          : [calculo.apropriacao.mes1.competencia],
+        diasMes1: {
+          competencia: calculo.apropriacao.mes1.competencia,
+          dias: calculo.apropriacao.mes1.dias,
+          valorProporcional: calculo.apropriacao.mes1.valor,
+        },
+        diasMes2: calculo.apropriacao.mes2
+          ? {
+              competencia: calculo.apropriacao.mes2.competencia,
+              dias: calculo.apropriacao.mes2.dias,
+              valorProporcional: calculo.apropriacao.mes2.valor,
+            }
+          : undefined,
+        totalBruto: calculo.totalBruto,
+        inssFerias: calculo.valorINSSFerias,
+        irrfFerias: calculo.valorIRRFFerias,
+        valorLiquido: calculo.valorLiquido,
+        status: 'SOLICITADA' as const,
+        dataLimitePagamento: calculo.dataLimitePagamento,
+        retornoTrabalho: calculo.dataRetornoTrabalho,
       };
-      db.ferias.push(registro);
+
+      registro.programacoes.push(novaProg);
+      const totalDiasConsumidos = registro.programacoes.reduce(
+        (acc, p) => acc + (Number(p.diasGozo) || 0) + (Number(p.diasAbono) || 0),
+        0
+      );
+      const direitoTotal = Number(registro.saldoDiasDireito) || calculo.diasDireitoCLT || 30;
+      registro.diasGozados = Math.min(direitoTotal, totalDiasConsumidos);
+      registro.saldoDiasRestantes = Math.max(0, direitoTotal - totalDiasConsumidos);
+      registro.status = 'PROGRAMADA';
+
+      salvarDB();
+      res.json({ success: true, programacao: novaProg, calculo, periodoFerias: registro });
+    } catch (err: any) {
+      console.error('Erro ao programar férias:', err);
+      res.status(500).json({
+        error: err?.message || 'Erro interno ao salvar programação de férias no servidor.',
+      });
     }
-
-    const novaProg = {
-      id: `prog-${Date.now()}`,
-      dataInicio,
-      dataFim: calculo.dataFim,
-      diasGozo: calculo.diasGozo,
-      abonoPecuniario: !!abonoPecuniario,
-      diasAbono: calculo.diasAbono,
-      adiantamento13: !!adiantamento13,
-      competenciaApropriacao: calculo.atravessaMeses ? [calculo.apropriacao.mes1.competencia, calculo.apropriacao.mes2!.competencia] : [calculo.apropriacao.mes1.competencia],
-      diasMes1: {
-        competencia: calculo.apropriacao.mes1.competencia,
-        dias: calculo.apropriacao.mes1.dias,
-        valorProporcional: calculo.apropriacao.mes1.valor,
-      },
-      diasMes2: calculo.apropriacao.mes2 ? {
-        competencia: calculo.apropriacao.mes2.competencia,
-        dias: calculo.apropriacao.mes2.dias,
-        valorProporcional: calculo.apropriacao.mes2.valor,
-      } : undefined,
-      totalBruto: calculo.totalBruto,
-      inssFerias: calculo.valorINSSFerias,
-      irrfFerias: calculo.valorIRRFFerias,
-      valorLiquido: calculo.valorLiquido,
-      status: 'SOLICITADA' as const,
-      dataLimitePagamento: calculo.dataLimitePagamento,
-    };
-
-    registro.programacoes.push(novaProg);
-    salvarDB();
-    res.json({ success: true, programacao: novaProg, calculo });
   });
 
   // Rescisão: Listagem, Simulação, Confirmação e Cancelamento

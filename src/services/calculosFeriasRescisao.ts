@@ -61,8 +61,11 @@ export function calcularFeriasComApropriacao(
   const ehAprendiz = empregado.vinculo === 'APRENDIZ';
   const diasDireitoCLT = diasFeriasPorFaltasCLT(faltasNoPeriodoAquisitivo);
 
+  // Sanitização de dias solicitados
+  const diasGozoSanitizado = Number.isFinite(Number(diasGozo)) ? Number(diasGozo) : 30;
+
   // Dias de gozo e abono
-  const diasSolicitadosLimitados = Math.min(Math.max(0, diasGozo), diasDireitoCLT || 30);
+  const diasSolicitadosLimitados = Math.min(Math.max(1, diasGozoSanitizado), diasDireitoCLT || 30);
   const diasAbono = abonoPecuniario ? Math.max(0, Math.min(10, Math.floor(diasDireitoCLT / 3))) : 0;
   const diasEfetivosGozo = abonoPecuniario
     ? Math.min(diasSolicitadosLimitados, Math.max(0, (diasDireitoCLT || 30) - diasAbono))
@@ -126,10 +129,45 @@ export function calcularFeriasComApropriacao(
   const totalDescontos = Math.round((valorINSSFerias + valorIRRFFerias) * 100) / 100;
   const valorLiquido = Math.max(0, Math.round((totalBruto - totalDescontos) * 100) / 100);
 
+  // Parsing seguro da data de início para evitar RangeError: Invalid time value
+  const parseDataSegura = (raw?: string): Date => {
+    const limpo = String(raw || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(limpo)) {
+      const [ano, mes, dia] = limpo.split('-').map(Number);
+      const dt = new Date(ano, mes - 1, dia);
+      if (!Number.isNaN(dt.getTime()) && dt.getFullYear() === ano && dt.getMonth() === mes - 1 && dt.getDate() === dia) {
+        return dt;
+      }
+    }
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(limpo)) {
+      const [dia, mes, ano] = limpo.split('/').map(Number);
+      const dt = new Date(ano, mes - 1, dia);
+      if (!Number.isNaN(dt.getTime())) return dt;
+    }
+    if (limpo) {
+      const dt = new Date(limpo);
+      if (!Number.isNaN(dt.getTime())) {
+        return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+      }
+    }
+    const hoje = new Date();
+    return new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+  };
+
+  const formatDataISOLocal = (dt: Date): string => {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
   // Apropriação bi-mensal caso o período atravesse dois meses
-  const dInicio = new Date(dataInicio + 'T00:00:00');
-  const dFim = new Date(dInicio);
+  const dInicio = parseDataSegura(dataInicio);
+  const dFim = new Date(dInicio.getFullYear(), dInicio.getMonth(), dInicio.getDate());
   dFim.setDate(dFim.getDate() + Math.max(1, diasEfetivosGozo) - 1);
+
+  const dRetorno = new Date(dFim.getFullYear(), dFim.getMonth(), dFim.getDate());
+  dRetorno.setDate(dRetorno.getDate() + 1);
 
   const mesInicio = dInicio.getMonth();
   const mesFim = dFim.getMonth();
@@ -153,7 +191,7 @@ export function calcularFeriasComApropriacao(
   const valorProporcionalMes2 = Math.round((baseTributavelFerias - valorProporcionalMes1) * 100) / 100;
 
   // Data limite para pagamento (Art. 145 CLT: até 2 dias antes do início do gozo)
-  const dataLimitePagamento = new Date(dInicio);
+  const dataLimitePagamento = new Date(dInicio.getFullYear(), dInicio.getMonth(), dInicio.getDate());
   dataLimitePagamento.setDate(dataLimitePagamento.getDate() - 2);
 
   return {
@@ -174,8 +212,10 @@ export function calcularFeriasComApropriacao(
     totalBruto,
     totalDescontos,
     valorLiquido,
-    dataFim: dFim.toISOString().split('T')[0],
-    dataLimitePagamento: dataLimitePagamento.toISOString().split('T')[0],
+    dataInicioNormalizada: formatDataISOLocal(dInicio),
+    dataFim: formatDataISOLocal(dFim),
+    dataRetornoTrabalho: formatDataISOLocal(dRetorno),
+    dataLimitePagamento: formatDataISOLocal(dataLimitePagamento),
     atravessaMeses: diasMes2 > 0,
     apropriacao: {
       mes1: { competencia: comp1, dias: diasMes1, valor: valorProporcionalMes1 },

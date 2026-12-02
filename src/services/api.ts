@@ -1,7 +1,7 @@
 import { Empresa, Empregado, FolhaEmpregado, CompetenciaFolha, LancamentoVariavel, PeriodoFerias, RescisaoSimulada, ContratoDocumento, Afastamento, ItemAgendaObrigacao, ESocialEvento, MovimentacaoMensalEmpresa, MotivoRescisao } from '../types/dp';
-import { EMPRESAS_INICIAIS, EMPREGADOS_INICIAIS } from '../data/initialData';
+import { EMPRESAS_INICIAIS, EMPREGADOS_INICIAIS, PERIODOS_FERIAS_INICIAIS } from '../data/initialData';
 import { validarCPF } from '../utils/formatters';
-import { calcularRescisaoCompleta } from './calculosFeriasRescisao';
+import { calcularFeriasComApropriacao, calcularRescisaoCompleta } from './calculosFeriasRescisao';
 import { processarFolhaEmpregado } from './calculosTrabalhistas';
 
 export interface ResultadoCompetenciaLote {
@@ -167,6 +167,7 @@ const CACHE_COMPETENCIAS_KEY = 'dp_facil_competencias_cache_v1';
 const CACHE_DELETED_COMPETENCIAS_KEY = 'dp_facil_competencias_deleted_v1';
 const CACHE_DOCUMENTOS_KEY = 'dp_facil_documentos_cache_v1';
 const CACHE_RESCISOES_KEY = 'dp_facil_rescisoes_cache_v1';
+const CACHE_FERIAS_KEY = 'dp_facil_ferias_cache_v1';
 const CACHE_FOLHAS_KEY = 'dp_facil_folhas_cache_v1';
 const CACHE_LANCAMENTOS_KEY = 'dp_facil_lancamentos_cache_v1';
 const CACHE_DELETED_LANCAMENTOS_KEY = 'dp_facil_lancamentos_deleted_v1';
@@ -477,6 +478,58 @@ function setRescisoesCache(rescisoes: RescisaoSimulada[]) {
   } catch {
     // ignora
   }
+}
+
+function getFeriasCache(): PeriodoFerias[] {
+  try {
+    if (typeof window === 'undefined') return PERIODOS_FERIAS_INICIAIS;
+    const raw = localStorage.getItem(CACHE_FERIAS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignora
+  }
+  return PERIODOS_FERIAS_INICIAIS;
+}
+
+function setFeriasCache(periodos: PeriodoFerias[]) {
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(CACHE_FERIAS_KEY, JSON.stringify(periodos));
+    }
+  } catch {
+    // ignora
+  }
+}
+
+function upsertPeriodoFeriasCache(periodo: PeriodoFerias) {
+  const atuais = getFeriasCache();
+  const filtrados = atuais.filter(
+    p => p.id !== periodo.id && p.empregadoId !== periodo.empregadoId
+  );
+  setFeriasCache([...filtrados, periodo]);
+}
+
+function calcularDatasPeriodoAquisitivoPadrao(dataAdmissao?: string) {
+  const formatIsoLocal = (dt: Date) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  const admStr = String(dataAdmissao || '2024-05-01').trim();
+  const admMatch = admStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const admAno = admMatch ? Number(admMatch[1]) : 2024;
+  const admMes = admMatch ? Number(admMatch[2]) - 1 : 4;
+  const admDia = admMatch ? Number(admMatch[3]) : 1;
+
+  const aqInicio = new Date(admAno, admMes, admDia);
+  const aqFim = new Date(admAno + 1, admMes, admDia - 1);
+  const concFim = new Date(admAno + 2, admMes, admDia - 1);
+
+  return {
+    periodoAquisitivoInicio: formatIsoLocal(aqInicio),
+    periodoAquisitivoFim: formatIsoLocal(aqFim),
+    periodoConcessivoFim: formatIsoLocal(concFim),
+  };
 }
 
 function extractErrorMessage(payload: any, fallback: string): string {
@@ -1981,23 +2034,190 @@ export const api = {
   },
 
   async getFerias(empresaId: string): Promise<PeriodoFerias[]> {
+    const cacheAtual = getFeriasCache();
     try {
-      return await requestJson(`/api/ferias/${empresaId}`, undefined, 'listar férias');
-    } catch {
-      return [];
+      const remotos = await requestJson<PeriodoFerias[]>(
+        `/api/ferias/${encodeURIComponent(empresaId)}`,
+        undefined,
+        'listar férias'
+      );
+      if (Array.isArray(remotos)) {
+        const porEmp = new Map<string, PeriodoFerias>();
+        for (const p of remotos) {
+          if (p && p.empregadoId) porEmp.set(p.empregadoId, p);
+        }
+        for (const local of cacheAtual.filter(p => p.empresaId === empresaId)) {
+          const remoto = porEmp.get(local.empregadoId);
+          if (!remoto) {
+            porEmp.set(local.empregadoId, local);
+          } else {
+            const progRemotas = Array.isArray(remoto.programacoes) ? remoto.programacoes : [];
+            const progLocais = Array.isArray(local.programacoes) ? local.programacoes : [];
+            if (progLocais.length > progRemotas.length) {
+              porEmp.set(local.empregadoId, local);
+            }
+          }
+        }
+        const combinados = Array.from(porEmp.values());
+        const outrasEmpresas = cacheAtual.filter(p => p.empresaId !== empresaId);
+        setFeriasCache([...outrasEmpresas, ...combinados]);
+        return combinados;
+      }
+    } catch (err: any) {
+      console.warn('[Departamento Fácil] Erro ao listar férias no servidor, usando cache local:', err.message);
     }
+    return cacheAtual.filter(p => p.empresaId === empresaId);
   },
 
-  async programarFerias(dados: { empregadoId: string; dataInicio: string; diasGozo: number; abonoPecuniario: boolean; adiantamento13: boolean }) {
-    return requestJson(
-      '/api/ferias/programar',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(dados),
-      },
-      'programar férias'
-    );
+  async programarFerias(dados: {
+    empregadoId: string;
+    dataInicio: string;
+    diasGozo: number;
+    abonoPecuniario: boolean;
+    adiantamento13: boolean;
+    empregado?: Empregado;
+    empresa?: Empresa;
+    faltasInjustificadas?: number;
+    periodoFerias?: PeriodoFerias;
+  }) {
+    const empregadoAlvo =
+      dados.empregado || getEmpregadosCache().find(e => e.id === dados.empregadoId);
+    const empresaAlvo =
+      dados.empresa ||
+      (empregadoAlvo
+        ? getEmpresasCache().find(e => e.id === empregadoAlvo.empresaId)
+        : undefined);
+
+    try {
+      const res = await requestJson<{
+        success: boolean;
+        programacao: PeriodoFerias['programacoes'][number];
+        calculo: ReturnType<typeof calcularFeriasComApropriacao>;
+        periodoFerias?: PeriodoFerias;
+      }>(
+        '/api/ferias/programar',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            empregadoId: dados.empregadoId,
+            dataInicio: dados.dataInicio,
+            diasGozo: dados.diasGozo,
+            abonoPecuniario: dados.abonoPecuniario,
+            adiantamento13: dados.adiantamento13,
+            empregado: empregadoAlvo,
+            empresa: empresaAlvo,
+            faltasInjustificadas: dados.faltasInjustificadas,
+            periodoFerias: dados.periodoFerias,
+          }),
+        },
+        'programar férias'
+      );
+
+      if (res?.periodoFerias) {
+        upsertPeriodoFeriasCache(res.periodoFerias);
+      } else if (res?.programacao && empregadoAlvo) {
+        const atual = getFeriasCache().find(p => p.empregadoId === empregadoAlvo.id) || dados.periodoFerias;
+        const datasPadrao = calcularDatasPeriodoAquisitivoPadrao(empregadoAlvo.dataAdmissao);
+        const progs = [...(atual?.programacoes || []), res.programacao];
+        const totalConsumido = progs.reduce(
+          (acc, p) => acc + (Number(p.diasGozo) || 0) + (Number(p.diasAbono) || 0),
+          0
+        );
+        const direito = atual?.saldoDiasDireito || 30;
+        upsertPeriodoFeriasCache({
+          id: atual?.id || `fer-${empregadoAlvo.id}`,
+          empregadoId: empregadoAlvo.id,
+          empresaId: empregadoAlvo.empresaId,
+          periodoAquisitivoInicio: atual?.periodoAquisitivoInicio || datasPadrao.periodoAquisitivoInicio,
+          periodoAquisitivoFim: atual?.periodoAquisitivoFim || datasPadrao.periodoAquisitivoFim,
+          periodoConcessivoFim: atual?.periodoConcessivoFim || datasPadrao.periodoConcessivoFim,
+          saldoDiasDireito: direito,
+          faltasInjustificadas: atual?.faltasInjustificadas || 0,
+          diasGozados: Math.min(direito, totalConsumido),
+          saldoDiasRestantes: Math.max(0, direito - totalConsumido),
+          status: 'PROGRAMADA',
+          programacoes: progs,
+        });
+      }
+      return res;
+    } catch (err: any) {
+      const isValidationError = err?.status === 400 || err?.status === 422;
+      if (isValidationError || !empregadoAlvo) {
+        throw err;
+      }
+
+      console.warn('[Departamento Fácil] Programando férias em modo contingência local:', err.message);
+      const atual = getFeriasCache().find(p => p.empregadoId === empregadoAlvo.id) || dados.periodoFerias;
+      const faltas = Number(dados.faltasInjustificadas ?? atual?.faltasInjustificadas ?? 0) || 0;
+      const calculo = calcularFeriasComApropriacao(
+        empregadoAlvo,
+        dados.dataInicio,
+        Number(dados.diasGozo) || 30,
+        Boolean(dados.abonoPecuniario),
+        Boolean(dados.adiantamento13),
+        faltas
+      );
+
+      const novaProg: PeriodoFerias['programacoes'][number] = {
+        id: `prog-local-${Date.now()}`,
+        dataInicio: calculo.dataInicioNormalizada || dados.dataInicio,
+        dataFim: calculo.dataFim,
+        diasGozo: calculo.diasGozo,
+        abonoPecuniario: Boolean(dados.abonoPecuniario),
+        diasAbono: calculo.diasAbono,
+        adiantamento13: Boolean(dados.adiantamento13),
+        competenciaApropriacao:
+          calculo.atravessaMeses && calculo.apropriacao.mes2
+            ? [calculo.apropriacao.mes1.competencia, calculo.apropriacao.mes2.competencia]
+            : [calculo.apropriacao.mes1.competencia],
+        diasMes1: {
+          competencia: calculo.apropriacao.mes1.competencia,
+          dias: calculo.apropriacao.mes1.dias,
+          valorProporcional: calculo.apropriacao.mes1.valor,
+        },
+        diasMes2: calculo.apropriacao.mes2
+          ? {
+              competencia: calculo.apropriacao.mes2.competencia,
+              dias: calculo.apropriacao.mes2.dias,
+              valorProporcional: calculo.apropriacao.mes2.valor,
+            }
+          : undefined,
+        totalBruto: calculo.totalBruto,
+        inssFerias: calculo.valorINSSFerias,
+        irrfFerias: calculo.valorIRRFFerias,
+        valorLiquido: calculo.valorLiquido,
+        status: 'SOLICITADA',
+        dataLimitePagamento: calculo.dataLimitePagamento,
+        retornoTrabalho: calculo.dataRetornoTrabalho,
+      };
+
+      const datasPadrao = calcularDatasPeriodoAquisitivoPadrao(empregadoAlvo.dataAdmissao);
+      const programacoesAtualizadas = [...(atual?.programacoes || []), novaProg];
+      const totalConsumido = programacoesAtualizadas.reduce(
+        (acc, p) => acc + (Number(p.diasGozo) || 0) + (Number(p.diasAbono) || 0),
+        0
+      );
+      const direito = atual?.saldoDiasDireito || calculo.diasDireitoCLT || 30;
+
+      const periodoAtualizado: PeriodoFerias = {
+        id: atual?.id || `fer-${empregadoAlvo.id}`,
+        empregadoId: empregadoAlvo.id,
+        empresaId: empregadoAlvo.empresaId,
+        periodoAquisitivoInicio: atual?.periodoAquisitivoInicio || datasPadrao.periodoAquisitivoInicio,
+        periodoAquisitivoFim: atual?.periodoAquisitivoFim || datasPadrao.periodoAquisitivoFim,
+        periodoConcessivoFim: atual?.periodoConcessivoFim || datasPadrao.periodoConcessivoFim,
+        saldoDiasDireito: direito,
+        faltasInjustificadas: faltas,
+        diasGozados: Math.min(direito, totalConsumido),
+        saldoDiasRestantes: Math.max(0, direito - totalConsumido),
+        status: 'PROGRAMADA',
+        programacoes: programacoesAtualizadas,
+      };
+
+      upsertPeriodoFeriasCache(periodoAtualizado);
+      return { success: true, programacao: novaProg, calculo, periodoFerias: periodoAtualizado };
+    }
   },
 
   async getRescisoes(empresaId: string): Promise<RescisaoSimulada[]> {

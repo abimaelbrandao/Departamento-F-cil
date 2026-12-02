@@ -33,6 +33,28 @@ export const VacationPlannerModal: React.FC<Props> = ({
 
   if (!isOpen || !empregado) return null;
 
+  const calcularPeriodoAquisitivoFallback = () => {
+    const formatIsoLocal = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const admStr = String(empregado.dataAdmissao || '2024-05-01').trim();
+    const admMatch = admStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const admAno = admMatch ? Number(admMatch[1]) : 2024;
+    const admMes = admMatch ? Number(admMatch[2]) - 1 : 4;
+    const admDia = admMatch ? Number(admMatch[3]) : 1;
+
+    const aqInicio = new Date(admAno, admMes, admDia);
+    const aqFim = new Date(admAno + 1, admMes, admDia - 1);
+    const concFim = new Date(admAno + 2, admMes, admDia - 1);
+
+    return {
+      inicio: formatIsoLocal(aqInicio),
+      fim: formatIsoLocal(aqFim),
+      concessivoFim: formatIsoLocal(concFim),
+    };
+  };
+
+  const periodoFallback = calcularPeriodoAquisitivoFallback();
+
   // Cálculo ao vivo com apropriação de competência
   const calculo = calcularFeriasComApropriacao(
     empregado,
@@ -44,23 +66,32 @@ export const VacationPlannerModal: React.FC<Props> = ({
   );
 
   const handleSalvarProgramacao = async () => {
+    if (!dataInicio || !/^\d{4}-\d{2}-\d{2}$/.test(dataInicio.trim())) {
+      setStatusMsg({ texto: 'Informe uma data de início válida para programar as férias.', erro: true });
+      return;
+    }
+
     try {
       setCarregando(true);
       setStatusMsg(null);
       await api.programarFerias({
         empregadoId: empregado.id,
-        dataInicio,
+        dataInicio: dataInicio.trim(),
         diasGozo,
         abonoPecuniario,
         adiantamento13,
+        empregado,
+        empresa: _empresa,
+        faltasInjustificadas: periodoFerias?.faltasInjustificadas || 0,
+        periodoFerias,
       });
       setStatusMsg({ texto: 'Férias programadas com sucesso! Memória de cálculo e apropriação por competência registradas.' });
       setTimeout(() => {
         onFeriasSalvas();
         onClose();
-      }, 1000);
+      }, 900);
     } catch (err: any) {
-      setStatusMsg({ texto: err.message || 'Erro ao programar férias', erro: true });
+      setStatusMsg({ texto: err?.message || 'Não foi possível salvar a programação de férias.', erro: true });
     } finally {
       setCarregando(false);
     }
@@ -113,19 +144,19 @@ export const VacationPlannerModal: React.FC<Props> = ({
             <div>
               <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Período Aquisitivo</span>
               <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
-                {formatarData(periodoFerias?.periodoAquisitivoInicio || '2024-05-01')} até {formatarData(periodoFerias?.periodoAquisitivoFim || '2025-04-30')}
+                {formatarData(periodoFerias?.periodoAquisitivoInicio || periodoFallback.inicio)} até {formatarData(periodoFerias?.periodoAquisitivoFim || periodoFallback.fim)}
               </p>
             </div>
             <div>
               <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Limite Concessivo (Dobra)</span>
               <p className="text-xs font-bold text-rose-700 dark:text-rose-400 mt-0.5">
-                Até {formatarData(periodoFerias?.periodoConcessivoFim || '2026-04-30')}
+                Até {formatarData(periodoFerias?.periodoConcessivoFim || periodoFallback.concessivoFim)}
               </p>
             </div>
             <div>
               <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Saldo de Direito</span>
               <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
-                {periodoFerias?.saldoDiasRestantes || 30} dias disponíveis
+                {periodoFerias?.saldoDiasRestantes ?? 30} dias disponíveis
               </p>
             </div>
           </div>
