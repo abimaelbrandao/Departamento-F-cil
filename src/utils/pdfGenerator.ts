@@ -201,7 +201,7 @@ export function gerarListagemFolhaPDF(
 
     currentY += 3.8;
 
-    const adm = emp ? formatarData(emp.dataAdmissao) : '-';
+    const adm = (emp?.dataAdmissao || folha.dataAdmissao) ? formatarData(emp?.dataAdmissao || folha.dataAdmissao || '') : '-';
     const dep = emp?.dependentes?.filter(d => d.irrf)?.length || 0;
     const filhos = emp?.dependentes?.filter(d => d.salarioFamilia)?.length || 0;
     const hrs = emp?.jornadaHorasSemanais ? (emp.divisorHoras ? `${emp.divisorHoras}:00` : '220:00') : '220:00';

@@ -345,6 +345,11 @@ export interface FolhaEmpregado {
   comprovantePagamento?: string;
   avos13?: number;
   percentual13?: number;
+  diasTrabalhados?: number;
+  diasNoMes?: number;
+  dataAdmissao?: string;
+  proporcionalAdmissao?: boolean;
+  observacaoAdmissao?: string;
 }
 
 export type StatusCompetencia = 'ABERTA' | 'EM_CONFERENCIA' | 'APROVADA' | 'FECHADA';

@@ -466,7 +466,7 @@ export const BatchPayrollModal: React.FC<Props> = ({
                 </option>
                 {empregadosAtivos.map(emp => (
                   <option key={emp.id} value={emp.id}>
-                    {emp.nomeCompleto} (Mat. {emp.matricula})
+                    {emp.nomeCompleto} (Mat. {emp.matricula}{emp.dataAdmissao ? ` · Adm. ${emp.dataAdmissao.split('-').reverse().join('/')}` : ''})
                   </option>
                 ))}
               </select>

@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { EMPRESAS_INICIAIS, EMPREGADOS_INICIAIS, RUBRICAS_SISTEMA, PERIODOS_FERIAS_INICIAIS, AGENDA_INICIAL, ESOCIAL_EVENTOS_INICIAIS } from '../data/initialData';
 import {
   processarFolhaEmpregado,
+  empregadoElegivelNaCompetencia,
   calcularValorRubricaEvento,
   SALARIO_MINIMO_NACIONAL,
   TETO_INSS,
@@ -356,9 +357,21 @@ function recalcularCompetenciaInterna(empresaId: string, competencia: string, em
   );
   if (empregadoId) {
     empregadosParaCalcular = empregadosParaCalcular.filter(e => e.id === empregadoId);
+  } else {
+    empregadosParaCalcular = empregadosParaCalcular.filter(e => empregadoElegivelNaCompetencia(e, competencia));
   }
 
   const tipoFolha = compStatus?.tipoFolha || 'MENSAL';
+
+  if (!empregadoId) {
+    const elegiveisIds = new Set(empregadosParaCalcular.map(e => e.id));
+    db.folhasCalculadas = db.folhasCalculadas.filter(f => {
+      if (f.competencia !== competencia || f.tipoFolha !== tipoFolha) return true;
+      const emp = db.empregados.find(e => e.id === f.empregadoId);
+      if (!emp || emp.empresaId !== empresaId) return true;
+      return elegiveisIds.has(emp.id);
+    });
+  }
 
   for (const emp of empregadosParaCalcular) {
     const lancs = db.lancamentos.filter(l => l.empregadoId === emp.id && l.competencia === competencia);
@@ -376,7 +389,7 @@ function recalcularCompetenciaInterna(empresaId: string, competencia: string, em
   );
 
   const ativosCount = db.empregados.filter(
-    e => e.empresaId === empresaId && e.status !== 'em_admissao' && e.status !== 'desligado'
+    e => e.empresaId === empresaId && empregadoElegivelNaCompetencia(e, competencia)
   ).length;
 
   db.competenciasStatus[compKey] = {
@@ -721,6 +734,15 @@ app.use((req, res, next) => {
         ? { ...(atual.dadosBancarios || ({} as any)), ...body.dadosBancarios }
         : atual.dadosBancarios,
     };
+
+    // Recalcula competências em aberto que já possuam cálculo caso admissão/salário/benefícios mudem
+    const competenciasAbertas = Object.values(db.competenciasStatus).filter(
+      c => c.empresaId === atual.empresaId && c.status !== 'FECHADA' && c.totalCalculados > 0
+    );
+    for (const compAberta of competenciasAbertas) {
+      recalcularCompetenciaInterna(atual.empresaId, compAberta.competencia);
+    }
+
     salvarDB();
     res.json(db.empregados[idx]);
   });
@@ -904,7 +926,9 @@ app.use((req, res, next) => {
         empresaId,
         competencia,
         status: 'ABERTA',
-        totalEmpregadosAtivos: db.empregados.filter(e => e.empresaId === empresaId && e.status !== 'em_admissao').length,
+        totalEmpregadosAtivos: db.empregados.filter(
+          e => e.empresaId === empresaId && empregadoElegivelNaCompetencia(e, competencia)
+        ).length,
         totalCalculados: folhas.length,
         totalProventos: folhas.reduce((acc, f) => acc + f.totalProventos, 0),
         totalDescontos: folhas.reduce((acc, f) => acc + f.totalDescontos, 0),
@@ -962,6 +986,15 @@ app.use((req, res, next) => {
       );
       if (empregadoId) {
         empregadosParaCalcular = empregadosParaCalcular.filter(e => e.id === empregadoId);
+      } else {
+        empregadosParaCalcular = empregadosParaCalcular.filter(e => empregadoElegivelNaCompetencia(e, competencia));
+        const elegiveisIds = new Set(empregadosParaCalcular.map(e => e.id));
+        db.folhasCalculadas = db.folhasCalculadas.filter(f => {
+          if (f.competencia !== competencia || f.tipoFolha !== tipoFolha) return true;
+          const emp = db.empregados.find(e => e.id === f.empregadoId);
+          if (!emp || emp.empresaId !== empresaId) return true;
+          return elegiveisIds.has(emp.id);
+        });
       }
 
       const novasFolhas: FolhaEmpregado[] = [];
@@ -983,12 +1016,14 @@ app.use((req, res, next) => {
       );
 
       const ativosCount = db.empregados.filter(
-        e => e.empresaId === empresaId && e.status !== 'em_admissao' && e.status !== 'desligado'
+        e => e.empresaId === empresaId && empregadoElegivelNaCompetencia(e, competencia)
       ).length;
       const erros: string[] = [];
       const alertas: string[] = [];
 
-      if (todasFolhasComp.length < ativosCount) {
+      if (ativosCount === 0) {
+        alertas.push(`Nenhum colaborador ativo possuía admissão vigente até a competência ${competencia}.`);
+      } else if (todasFolhasComp.length < ativosCount) {
         alertas.push(`Existem ${ativosCount - todasFolhasComp.length} colaborador(es) ativo(s) sem cálculo na competência.`);
       }
 
@@ -1047,16 +1082,12 @@ app.use((req, res, next) => {
         }
       }
 
-      let empregadosParaCalcular = db.empregados.filter(
+      let empregadosBase = db.empregados.filter(
         e => e.empresaId === empresaId && e.status !== 'em_admissao' && e.status !== 'desligado'
       );
       if (empregadoId) {
-        empregadosParaCalcular = empregadosParaCalcular.filter(e => e.id === empregadoId);
+        empregadosBase = empregadosBase.filter(e => e.id === empregadoId);
       }
-
-      const ativosCount = db.empregados.filter(
-        e => e.empresaId === empresaId && e.status !== 'em_admissao' && e.status !== 'desligado'
-      ).length;
 
       const competenciasUnicas: string[] = Array.from(
         new Set(competencias.map((c: any) => String(c || '').trim()).filter(Boolean))
@@ -1092,8 +1123,22 @@ app.use((req, res, next) => {
           continue;
         }
 
+        const empregadosComp = empregadoId
+          ? empregadosBase
+          : empregadosBase.filter(e => empregadoElegivelNaCompetencia(e, compStr));
+
+        if (!empregadoId) {
+          const elegiveisIds = new Set(empregadosComp.map(e => e.id));
+          db.folhasCalculadas = db.folhasCalculadas.filter(f => {
+            if (f.competencia !== compStr || f.tipoFolha !== tipoFolha) return true;
+            const emp = db.empregados.find(e => e.id === f.empregadoId);
+            if (!emp || emp.empresaId !== empresaId) return true;
+            return elegiveisIds.has(emp.id);
+          });
+        }
+
         const novasFolhas: FolhaEmpregado[] = [];
-        for (const emp of empregadosParaCalcular) {
+        for (const emp of empregadosComp) {
           const lancs = db.lancamentos.filter(l => l.empregadoId === emp.id && l.competencia === compStr);
           const folha = processarFolhaEmpregado(emp, empresa, compStr, lancs, tipoFolha);
 
@@ -1109,9 +1154,15 @@ app.use((req, res, next) => {
           f => f.competencia === compStr && db.empregados.some(e => e.id === f.empregadoId && e.empresaId === empresaId)
         );
 
+        const ativosCompCount = db.empregados.filter(
+          e => e.empresaId === empresaId && empregadoElegivelNaCompetencia(e, compStr)
+        ).length;
+
         const alertas: string[] = [];
-        if (todasFolhasComp.length < ativosCount) {
-          alertas.push(`Existem ${ativosCount - todasFolhasComp.length} colaborador(es) ativo(s) sem cálculo na competência.`);
+        if (ativosCompCount === 0) {
+          alertas.push(`Nenhum colaborador ativo possuía admissão vigente até a competência ${compStr}.`);
+        } else if (todasFolhasComp.length < ativosCompCount) {
+          alertas.push(`Existem ${ativosCompCount - todasFolhasComp.length} colaborador(es) ativo(s) sem cálculo na competência.`);
         }
 
         const compAtualizada: CompetenciaFolha = {
@@ -1120,7 +1171,7 @@ app.use((req, res, next) => {
           competencia: compStr,
           status: 'EM_CONFERENCIA',
           tipoFolha: existente?.tipoFolha || tipoFolha,
-          totalEmpregadosAtivos: ativosCount,
+          totalEmpregadosAtivos: ativosCompCount,
           totalCalculados: todasFolhasComp.length,
           totalProventos: Math.round(todasFolhasComp.reduce((acc, f) => acc + f.totalProventos, 0) * 100) / 100,
           totalDescontos: Math.round(todasFolhasComp.reduce((acc, f) => acc + f.totalDescontos, 0) * 100) / 100,
@@ -1469,7 +1520,7 @@ app.use((req, res, next) => {
       }
 
       const ativosCount = db.empregados.filter(
-        e => e.empresaId === empresaId && e.status !== 'em_admissao' && e.status !== 'desligado'
+        e => e.empresaId === empresaId && empregadoElegivelNaCompetencia(e, String(competencia))
       ).length;
 
       comp = {

@@ -2251,6 +2251,8 @@ export default function App() {
                       ) : (
                         folhasFiltradas.map(folha => {
                           const empObj = empregados.find(e => e.id === folha.empregadoId);
+                          const dataAdmExibicao = empObj?.dataAdmissao || folha.dataAdmissao;
+                          const ehPropAdm = Boolean(folha.proporcionalAdmissao);
 
                           return (
                             <tr key={folha.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
@@ -2267,9 +2269,24 @@ export default function App() {
                                     <div className="font-bold text-slate-900 dark:text-slate-100 truncate max-w-[170px]">
                                       {folha.nomeEmpregado}
                                     </div>
-                                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                                      Mat. {folha.matricula}
-                                    </span>
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                        Mat. {folha.matricula}
+                                      </span>
+                                      {dataAdmExibicao && (
+                                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                          · Adm. {formatarData(dataAdmExibicao)}
+                                        </span>
+                                      )}
+                                      {ehPropAdm && typeof folha.diasTrabalhados === 'number' && typeof folha.diasNoMes === 'number' && (
+                                        <span
+                                          className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                                          title={folha.observacaoAdmissao || 'Proporcional à data de admissão'}
+                                        >
+                                          {folha.diasTrabalhados}/{folha.diasNoMes}d
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                 </div>
                               </td>
@@ -2282,7 +2299,12 @@ export default function App() {
                                 </span>
                               </td>
                               <td className="py-2.5 px-2.5 text-right font-mono font-medium text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap">
-                                {formatarMoeda(folha.salarioBase)}
+                                <div>{formatarMoeda(folha.salarioBase)}</div>
+                                {ehPropAdm && typeof folha.diasTrabalhados === 'number' && typeof folha.diasNoMes === 'number' && (
+                                  <div className="text-[10px] font-sans font-semibold text-amber-700 dark:text-amber-400">
+                                    Prop. {folha.diasTrabalhados}/{folha.diasNoMes} dias
+                                  </div>
+                                )}
                               </td>
                               <td className="py-2.5 px-2.5 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
                                 {formatarMoeda(folha.totalProventos)}
@@ -2314,7 +2336,12 @@ export default function App() {
 
                                   <button
                                     onClick={() => {
-                                      const itemPrincipal = folha.itens.find(i => i.rubricaCodigo === '0101') || folha.itens.find(i => i.rubricaCodigo === '0901') || folha.itens[0];
+                                      const itemPrincipal = ehPropAdm
+                                        ? folha.itens.find(i => ['0001', '908', '0020'].includes(i.rubricaCodigo)) || folha.itens[0]
+                                        : folha.itens.find(i => i.rubricaCodigo === '0101') ||
+                                          folha.itens.find(i => i.rubricaCodigo === '0901') ||
+                                          folha.itens[0];
+                                      if (!itemPrincipal) return;
                                       setModalMemoriaItem({
                                         item: itemPrincipal,
                                         salario: folha.salarioBase,

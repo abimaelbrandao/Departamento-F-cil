@@ -356,25 +356,175 @@ export interface OpcoesCalculo13 {
   valorMediasVariaveis?: number;
 }
 
+export interface ProporcionalidadeAdmissao {
+  admitidoNaCompetencia: boolean;
+  antesAdmissao: boolean;
+  ehMesAdmissao: boolean;
+  proporcionalAdmissao: boolean;
+  admDia: number;
+  admMes: number;
+  admAno: number;
+  dataAdmissaoFormatada: string;
+  diasNoMes: number;
+  diasTrabalhados: number;
+  fatorProporcional: number;
+}
+
+function parseDataAdmissaoLocal(dataAdmissao?: string): { ano: number; mes: number; dia: number } | null {
+  if (!dataAdmissao) return null;
+  const limpa = String(dataAdmissao).trim().split('T')[0];
+  if (!limpa) return null;
+
+  if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(limpa)) {
+    const [a, m, d] = limpa.split('-').map(Number);
+    if (a > 1900 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return { ano: a, mes: m, dia: d };
+    }
+  }
+
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(limpa)) {
+    const [d, m, a] = limpa.split('/').map(Number);
+    if (a > 1900 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return { ano: a, mes: m, dia: d };
+    }
+  }
+
+  return null;
+}
+
+function parseCompetenciaFolha(competencia: string): { mes: number; ano: number; ehDecimoTerceiro: boolean } {
+  const partes = String(competencia || '').trim().split('/');
+  const mesBruto = parseInt(partes[0], 10);
+  const anoBruto = parseInt(partes[1], 10);
+  const ano = Number.isFinite(anoBruto) && anoBruto > 1900 ? anoBruto : new Date().getFullYear();
+  if (mesBruto === 13) {
+    return { mes: 12, ano, ehDecimoTerceiro: true };
+  }
+  const mes = Number.isFinite(mesBruto) && mesBruto >= 1 && mesBruto <= 12 ? mesBruto : 1;
+  return { mes, ano, ehDecimoTerceiro: false };
+}
+
+/**
+ * Calcula elegibilidade e proporcionalidade salarial conforme a data de admissão do colaborador
+ * em relação à competência (MM/YYYY) calculada (Art. 64 da CLT).
+ */
+export function calcularProporcionalidadeAdmissao(
+  dataAdmissao: string | undefined,
+  competencia: string
+): ProporcionalidadeAdmissao {
+  const { mes: compMes, ano: compAno, ehDecimoTerceiro } = parseCompetenciaFolha(competencia);
+  const diasNoMes = new Date(compAno, compMes, 0).getDate();
+  const adm = parseDataAdmissaoLocal(dataAdmissao);
+
+  if (!adm) {
+    return {
+      admitidoNaCompetencia: true,
+      antesAdmissao: false,
+      ehMesAdmissao: false,
+      proporcionalAdmissao: false,
+      admDia: 1,
+      admMes: 1,
+      admAno: compAno - 1,
+      dataAdmissaoFormatada: '',
+      diasNoMes,
+      diasTrabalhados: 30,
+      fatorProporcional: 1,
+    };
+  }
+
+  const dataAdmissaoFormatada = `${String(adm.dia).padStart(2, '0')}/${String(adm.mes).padStart(2, '0')}/${adm.ano}`;
+
+  if (compAno < adm.ano || (compAno === adm.ano && compMes < adm.mes)) {
+    return {
+      admitidoNaCompetencia: false,
+      antesAdmissao: true,
+      ehMesAdmissao: false,
+      proporcionalAdmissao: false,
+      admDia: adm.dia,
+      admMes: adm.mes,
+      admAno: adm.ano,
+      dataAdmissaoFormatada,
+      diasNoMes,
+      diasTrabalhados: 0,
+      fatorProporcional: 0,
+    };
+  }
+
+  if (!ehDecimoTerceiro && compAno === adm.ano && compMes === adm.mes) {
+    if (adm.dia <= 1) {
+      return {
+        admitidoNaCompetencia: true,
+        antesAdmissao: false,
+        ehMesAdmissao: true,
+        proporcionalAdmissao: false,
+        admDia: adm.dia,
+        admMes: adm.mes,
+        admAno: adm.ano,
+        dataAdmissaoFormatada,
+        diasNoMes,
+        diasTrabalhados: 30,
+        fatorProporcional: 1,
+      };
+    }
+
+    const diasTrabalhados = Math.max(1, Math.min(diasNoMes, diasNoMes - adm.dia + 1));
+    return {
+      admitidoNaCompetencia: true,
+      antesAdmissao: false,
+      ehMesAdmissao: true,
+      proporcionalAdmissao: true,
+      admDia: adm.dia,
+      admMes: adm.mes,
+      admAno: adm.ano,
+      dataAdmissaoFormatada,
+      diasNoMes,
+      diasTrabalhados,
+      fatorProporcional: diasTrabalhados / diasNoMes,
+    };
+  }
+
+  return {
+    admitidoNaCompetencia: true,
+    antesAdmissao: false,
+    ehMesAdmissao: false,
+    proporcionalAdmissao: false,
+    admDia: adm.dia,
+    admMes: adm.mes,
+    admAno: adm.ano,
+    dataAdmissaoFormatada,
+    diasNoMes,
+    diasTrabalhados: 30,
+    fatorProporcional: 1,
+  };
+}
+
+/**
+ * Verifica se o colaborador estava admitido e ativo na competência informada.
+ */
+export function empregadoElegivelNaCompetencia(
+  empregado: Pick<Empregado, 'status' | 'dataAdmissao' | 'dataPrevisaoInicio'>,
+  competencia: string
+): boolean {
+  if (!empregado) return false;
+  if (empregado.status === 'em_admissao' || empregado.status === 'desligado') return false;
+  const dataAdm = empregado.dataAdmissao || empregado.dataPrevisaoInicio;
+  return calcularProporcionalidadeAdmissao(dataAdm, competencia).admitidoNaCompetencia;
+}
+
 /**
  * Calcula a quantidade de avos (0 a 12) de 13º Salário no ano conforme Art. 1º, § 2º da Lei nº 4.090/1962
  * (Fração igual ou superior a 15 dias no mês trabalhado equivale a 1/12 avo integral).
  */
 export function calcularAvos13NoAno(dataAdmissao: string, anoReferencia: number): number {
-  if (!dataAdmissao) return 12;
-  const partes = dataAdmissao.split('T')[0].split('-');
-  if (partes.length !== 3) return 12;
-  const admAno = Number(partes[0]);
-  const admMes = Number(partes[1]);
-  const admDia = Number(partes[2]);
-  if (!admAno || !admMes || !admDia) return 12;
+  const adm = parseDataAdmissaoLocal(dataAdmissao);
+  if (!adm) return 12;
 
-  if (admAno < anoReferencia) return 12;
-  if (admAno > anoReferencia) return 0;
+  if (adm.ano < anoReferencia) return 12;
+  if (adm.ano > anoReferencia) return 0;
 
-  const mesesRestantes = Math.max(0, 12 - admMes + 1);
-  const diasNoMesAdmissao = new Date(admAno, admMes, 0).getDate();
-  const diasTrabalhadosNoMes = Math.max(0, diasNoMesAdmissao - admDia + 1);
+  const mesesRestantes = Math.max(0, 12 - adm.mes + 1);
+  const diasNoMesAdmissao = new Date(adm.ano, adm.mes, 0).getDate();
+  const diasTrabalhadosNoMes = Math.max(0, diasNoMesAdmissao - adm.dia + 1);
   const avos = diasTrabalhadosNoMes >= 15 ? mesesRestantes : Math.max(0, mesesRestantes - 1);
   return Math.max(0, Math.min(12, avos));
 }
@@ -399,32 +549,110 @@ export function processarFolhaEmpregado(
   const ehDiretor = empregado.vinculo === 'DIRETOR_ESTATUTARIO';
   const ehEstagio = empregado.vinculo === 'ESTAGIO';
   const ehAprendiz = empregado.vinculo === 'APRENDIZ';
+  const dataAdmRef = empregado.dataAdmissao || empregado.dataPrevisaoInicio;
+  const propAdm = calcularProporcionalidadeAdmissao(dataAdmRef, competencia);
 
   // --------------------------------------------------------------------------
   // MODO 1: ADIANTAMENTO SALARIAL QUINZENAL (40% ou % da empresa)
   // --------------------------------------------------------------------------
   if (tipoFolha === 'ADIANTAMENTO') {
     const percentual = empresa.configuracoesFolha?.percentualAdiantamento || PERCENTUAIS_TRABALHISTAS.adiantamentoSalariosPadrao;
-    const valorAdiantamento = Math.round((salarioBase * (percentual / 100)) * 100) / 100;
+
+    if (propAdm.antesAdmissao) {
+      const obs = `Admissão em ${propAdm.dataAdmissaoFormatada} (posterior à competência ${competencia})`;
+      itens.push({
+        rubricaCodigo: '0020',
+        descricao: 'Adiantamento Salarial Quinzenal (Sem Vínculo na Competência)',
+        tipo: 'PROVENTO',
+        referencia: '0D',
+        provento: 0,
+        desconto: 0,
+        memoriaCalculo: {
+          titulo: 'Adiantamento Salarial Quinzenal — Anterior à Admissão',
+          formula: 'Competência anterior à data de admissão = R$ 0,00',
+          passoAPasso: [
+            `Data de Admissão cadastrada: ${propAdm.dataAdmissaoFormatada}`,
+            `Competência processada: ${competencia}`,
+            `O colaborador ainda não havia ingressado na empresa neste mês. Valor apurado: R$ 0,00.`
+          ],
+          baseCalculo: 0,
+          aliquotasOuFatores: { diasTrabalhados: 0, percentual: 0 },
+          fundamentoLegal: 'Art. 462 da CLT'
+        }
+      });
+
+      return {
+        id: `folha-${empregado.id}-${competencia}-adiantamento`,
+        empregadoId: empregado.id,
+        matricula: empregado.matricula,
+        nomeEmpregado: empregado.nomeCompleto,
+        cargo: empregado.cargo,
+        departamento: empregado.departamento,
+        competencia,
+        tipoFolha: 'ADIANTAMENTO',
+        salarioBase,
+        itens,
+        totalProventos: 0,
+        totalDescontos: 0,
+        valorLiquido: 0,
+        bases: { baseINSS: 0, baseIRRF: 0, baseFGTS: 0, baseSalarioFamilia: 0 },
+        encargosEmpresa: { fgtsDevido: 0, inssPatronal: 0, ratAjustado: 0, terceiros: 0, totalEncargos: 0 },
+        statusPagamento: 'EMITIDO',
+        dataEmissao: new Date().toISOString().split('T')[0],
+        diasTrabalhados: 0,
+        diasNoMes: propAdm.diasNoMes,
+        dataAdmissao: dataAdmRef,
+        proporcionalAdmissao: true,
+        observacaoAdmissao: obs,
+      };
+    }
+
+    const semAdiantamentoPosDia15 = propAdm.proporcionalAdmissao && propAdm.admDia > 15;
+    const baseAdiantamento = propAdm.proporcionalAdmissao
+      ? arredondarMoeda((salarioBase / propAdm.diasNoMes) * propAdm.diasTrabalhados)
+      : salarioBase;
+    const valorAdiantamento = semAdiantamentoPosDia15
+      ? 0
+      : Math.round((baseAdiantamento * (percentual / 100)) * 100) / 100;
 
     itens.push({
       rubricaCodigo: '0020',
-      descricao: 'Adiantamento Salarial Quinzenal',
+      descricao: propAdm.proporcionalAdmissao
+        ? 'Adiantamento Salarial Quinzenal (Proporcional Admissão)'
+        : 'Adiantamento Salarial Quinzenal',
       tipo: 'PROVENTO',
-      referencia: `${percentual}%`,
+      referencia: semAdiantamentoPosDia15 ? '0%' : `${percentual}%`,
       provento: valorAdiantamento,
       desconto: 0,
       memoriaCalculo: {
         titulo: 'Adiantamento Salarial Quinzenal',
-        formula: 'Salário Base × Percentual de Adiantamento',
-        passoAPasso: [
-          `Salário Base: R$ ${salarioBase.toFixed(2)}`,
-          `Percentual contratual/normativo: ${percentual}%`,
-          `Cálculo: R$ ${salarioBase.toFixed(2)} × ${(percentual / 100).toFixed(2)} = R$ ${valorAdiantamento.toFixed(2)}`,
-          `Não há desconto de INSS nem IRRF no pagamento quinzenal; a compensação ocorre na folha mensal.`
-        ],
-        baseCalculo: salarioBase,
-        aliquotasOuFatores: { percentual, valorAdiantamento },
+        formula: semAdiantamentoPosDia15
+          ? 'Admissão após o dia 15 — sem adiantamento na competência de ingresso'
+          : propAdm.proporcionalAdmissao
+          ? '((Salário Base ÷ Dias do Mês) × Dias Trabalhados) × Percentual de Adiantamento'
+          : 'Salário Base × Percentual de Adiantamento',
+        passoAPasso: semAdiantamentoPosDia15
+          ? [
+              `Data de Admissão: ${propAdm.dataAdmissaoFormatada} (posterior ao fechamento da quinzena — dia 15).`,
+              `Dias trabalhados no mês da admissão: ${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias.`,
+              `Não há adiantamento quinzenal devido no mês de ingresso após o dia 15; a remuneração proporcional será quitada integralmente na folha mensal.`
+            ]
+          : propAdm.proporcionalAdmissao
+          ? [
+              `Data de Admissão: ${propAdm.dataAdmissaoFormatada} (${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias no mês).`,
+              `Salário proporcional do mês: (R$ ${salarioBase.toFixed(2)} ÷ ${propAdm.diasNoMes}) × ${propAdm.diasTrabalhados} = R$ ${baseAdiantamento.toFixed(2)}`,
+              `Percentual contratual/normativo: ${percentual}%`,
+              `Cálculo: R$ ${baseAdiantamento.toFixed(2)} × ${(percentual / 100).toFixed(2)} = R$ ${valorAdiantamento.toFixed(2)}`,
+              `Não há desconto de INSS nem IRRF no pagamento quinzenal; a compensação ocorre na folha mensal.`
+            ]
+          : [
+              `Salário Base: R$ ${salarioBase.toFixed(2)}`,
+              `Percentual contratual/normativo: ${percentual}%`,
+              `Cálculo: R$ ${salarioBase.toFixed(2)} × ${(percentual / 100).toFixed(2)} = R$ ${valorAdiantamento.toFixed(2)}`,
+              `Não há desconto de INSS nem IRRF no pagamento quinzenal; a compensação ocorre na folha mensal.`
+            ],
+        baseCalculo: semAdiantamentoPosDia15 ? 0 : baseAdiantamento,
+        aliquotasOuFatores: { percentual: semAdiantamentoPosDia15 ? 0 : percentual, valorAdiantamento, diasTrabalhados: propAdm.diasTrabalhados },
         fundamentoLegal: 'Art. 462 da CLT e Convenção Coletiva de Trabalho'
       }
     });
@@ -447,6 +675,13 @@ export function processarFolhaEmpregado(
       encargosEmpresa: { fgtsDevido: 0, inssPatronal: 0, ratAjustado: 0, terceiros: 0, totalEncargos: 0 },
       statusPagamento: 'EMITIDO',
       dataEmissao: new Date().toISOString().split('T')[0],
+      diasTrabalhados: propAdm.diasTrabalhados,
+      diasNoMes: propAdm.diasNoMes,
+      dataAdmissao: dataAdmRef,
+      proporcionalAdmissao: propAdm.proporcionalAdmissao,
+      observacaoAdmissao: propAdm.proporcionalAdmissao
+        ? `Admissão em ${propAdm.dataAdmissaoFormatada} (${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias)`
+        : undefined,
     };
   }
 
@@ -667,6 +902,7 @@ export function processarFolhaEmpregado(
       statusPagamento: 'EMITIDO',
       dataEmissao: new Date().toISOString().split('T')[0],
       avos13: avos,
+      dataAdmissao: dataAdmRef,
     };
   }
 
@@ -674,35 +910,134 @@ export function processarFolhaEmpregado(
   // MODO 3: FOLHA MENSAL / COMPLEMENTAR
   // --------------------------------------------------------------------------
 
+  // 0. Competência anterior à data de admissão do empregado -> sem vínculo / valor R$ 0,00
+  if (propAdm.antesAdmissao) {
+    const obsAntes = `Admissão em ${propAdm.dataAdmissaoFormatada} (posterior à competência ${competencia})`;
+    itens.push({
+      rubricaCodigo: ehDiretor ? '908' : '0001',
+      descricao: 'Sem Vínculo na Competência (Anterior à Admissão)',
+      tipo: 'PROVENTO',
+      referencia: '0D',
+      provento: 0,
+      desconto: 0,
+      memoriaCalculo: {
+        titulo: 'Competência Anterior à Data de Admissão',
+        formula: 'Data de Admissão posterior à competência = R$ 0,00',
+        passoAPasso: [
+          `Data de Admissão cadastrada: ${propAdm.dataAdmissaoFormatada}`,
+          `Competência apurada: ${competencia}`,
+          `O colaborador ainda não estava admitido nesta competência. Nenhum valor salarial ou tributário é devido.`
+        ],
+        baseCalculo: 0,
+        aliquotasOuFatores: { diasTrabalhados: 0, diasNoMes: propAdm.diasNoMes },
+        fundamentoLegal: 'Art. 3º e Art. 64 da CLT'
+      }
+    });
+
+    return {
+      id: `folha-${empregado.id}-${competencia}-${tipoFolha.toLowerCase()}`,
+      empregadoId: empregado.id,
+      matricula: empregado.matricula,
+      nomeEmpregado: empregado.nomeCompleto,
+      cargo: empregado.cargo,
+      departamento: empregado.departamento,
+      competencia,
+      tipoFolha,
+      salarioBase,
+      itens,
+      totalProventos: 0,
+      totalDescontos: 0,
+      valorLiquido: 0,
+      bases: { baseINSS: 0, baseIRRF: 0, baseFGTS: 0, baseSalarioFamilia: 0 },
+      encargosEmpresa: { fgtsDevido: 0, inssPatronal: 0, ratAjustado: 0, terceiros: 0, totalEncargos: 0 },
+      statusPagamento: 'EMITIDO',
+      dataEmissao: new Date().toISOString().split('T')[0],
+      diasTrabalhados: 0,
+      diasNoMes: propAdm.diasNoMes,
+      dataAdmissao: dataAdmRef,
+      proporcionalAdmissao: true,
+      observacaoAdmissao: obsAntes,
+    };
+  }
+
+  // Salário efetivo na competência (integral 30D ou proporcional aos dias trabalhados no mês da admissão)
+  const salarioEfetivoMes = propAdm.proporcionalAdmissao
+    ? arredondarMoeda((salarioBase / propAdm.diasNoMes) * propAdm.diasTrabalhados)
+    : salarioBase;
+
   // 1. Salário Base / Pró-labore / Bolsa-Auxílio Estágio
   itens.push({
     rubricaCodigo: ehDiretor ? '908' : '0001',
-    descricao: ehDiretor ? 'Pró-Labore' : ehEstagio ? 'Bolsa-Auxílio Estágio' : 'Salário Mensal Contratual',
+    descricao: propAdm.proporcionalAdmissao
+      ? ehDiretor
+        ? 'Pró-Labore Proporcional (Admissão)'
+        : ehEstagio
+        ? 'Bolsa-Auxílio Proporcional (Admissão)'
+        : 'Salário Proporcional (Admissão)'
+      : ehDiretor
+      ? 'Pró-Labore'
+      : ehEstagio
+      ? 'Bolsa-Auxílio Estágio'
+      : 'Salário Mensal Contratual',
     tipo: 'PROVENTO',
-    referencia: ehDiretor ? '30 dia(s)' : '30D',
-    provento: salarioBase,
+    referencia: propAdm.proporcionalAdmissao
+      ? `${propAdm.diasTrabalhados}/${propAdm.diasNoMes}D`
+      : ehDiretor
+      ? '30 dia(s)'
+      : '30D',
+    provento: salarioEfetivoMes,
     desconto: 0,
     memoriaCalculo: {
-      titulo: ehDiretor ? 'Remuneração de Pró-Labore' : ehEstagio ? 'Bolsa-Auxílio de Estágio (Lei 11.788/08)' : 'Salário Base Mensal',
-      formula: ehDiretor ? 'Valor fixado em contrato social / ata para o diretor' : 'Valor nominal contratado para jornada de 30 dias comerciais',
-      passoAPasso: [
-        `${ehDiretor ? 'Pró-Labore contratual fixado' : 'Salário base mensal fixo'}: R$ ${salarioBase.toFixed(2)}`,
-        ehDiretor
-          ? 'Remuneração de sócio/diretor sem vínculo empregatício CLT (11% INSS contribuinte individual; sem FGTS).'
-          : ehEstagio
-          ? 'Vínculo de estágio (Lei 11.788/2008): não incide INSS nem FGTS obrigatório.'
-          : `Jornada: ${empregado.jornadaHorasSemanais || 44}h semanais (divisor ${divisor}h)`
-      ],
+      titulo: propAdm.proporcionalAdmissao
+        ? `${ehDiretor ? 'Pró-Labore' : ehEstagio ? 'Bolsa-Auxílio' : 'Salário'} Proporcional ao Mês de Admissão (${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias)`
+        : ehDiretor
+        ? 'Remuneração de Pró-Labore'
+        : ehEstagio
+        ? 'Bolsa-Auxílio de Estágio (Lei 11.788/08)'
+        : 'Salário Base Mensal',
+      formula: propAdm.proporcionalAdmissao
+        ? '(Salário Contratual ÷ Dias do Mês) × Dias Trabalhados desde a Admissão'
+        : ehDiretor
+        ? 'Valor fixado em contrato social / ata para o diretor'
+        : 'Valor nominal contratado para jornada de 30 dias comerciais',
+      passoAPasso: propAdm.proporcionalAdmissao
+        ? [
+            `Salário contratual mensal: R$ ${salarioBase.toFixed(2)}`,
+            `Data de admissão: ${propAdm.dataAdmissaoFormatada} na competência ${competencia} (${propAdm.diasNoMes} dias corridos no mês)`,
+            `Dias trabalhados no mês da admissão: ${propAdm.diasNoMes} - ${propAdm.admDia} + 1 = ${propAdm.diasTrabalhados} dia(s)`,
+            `Cálculo proporcional (Art. 64 CLT): (R$ ${salarioBase.toFixed(2)} ÷ ${propAdm.diasNoMes}) × ${propAdm.diasTrabalhados} = R$ ${salarioEfetivoMes.toFixed(2)}`,
+            ehDiretor
+              ? 'Remuneração de sócio/diretor sem vínculo empregatício CLT (11% INSS contribuinte individual; sem FGTS).'
+              : ehEstagio
+              ? 'Vínculo de estágio (Lei 11.788/2008): não incide INSS nem FGTS obrigatório.'
+              : `Jornada: ${empregado.jornadaHorasSemanais || 44}h semanais (divisor ${divisor}h)`
+          ]
+        : [
+            `${ehDiretor ? 'Pró-Labore contratual fixado' : 'Salário base mensal fixo'}: R$ ${salarioBase.toFixed(2)}`,
+            ehDiretor
+              ? 'Remuneração de sócio/diretor sem vínculo empregatício CLT (11% INSS contribuinte individual; sem FGTS).'
+              : ehEstagio
+              ? 'Vínculo de estágio (Lei 11.788/2008): não incide INSS nem FGTS obrigatório.'
+              : `Jornada: ${empregado.jornadaHorasSemanais || 44}h semanais (divisor ${divisor}h)`
+          ],
       baseCalculo: salarioBase,
-      aliquotasOuFatores: { divisor },
-      fundamentoLegal: ehDiretor ? 'Lei 8.212/1991, Art. 12, V, f' : ehEstagio ? 'Lei nº 11.788/2008' : 'Art. 457 e 458 da CLT'
+      aliquotasOuFatores: propAdm.proporcionalAdmissao
+        ? { divisor, diasNoMes: propAdm.diasNoMes, diasTrabalhados: propAdm.diasTrabalhados, dataAdmissao: propAdm.dataAdmissaoFormatada }
+        : { divisor },
+      fundamentoLegal: ehDiretor
+        ? 'Lei 8.212/1991, Art. 12, V, f'
+        : ehEstagio
+        ? 'Lei nº 11.788/2008'
+        : propAdm.proporcionalAdmissao
+        ? 'Art. 64 e Art. 457 da CLT'
+        : 'Art. 457 e 458 da CLT'
     }
   });
 
   // 1b. Adicionais Permanentes Cadastrados no Empregado (Periculosidade 30% / Insalubridade 10%, 20%, 40%)
   const temPericulosidadeManual = lancamentos.some(l => l.rubricaCodigo === '0106');
   if (empregado.adicionalPericulosidade && !temPericulosidadeManual && !ehDiretor && !ehEstagio) {
-    const valPeric = Math.round(salarioBase * 0.30 * 100) / 100;
+    const valPeric = Math.round(salarioEfetivoMes * 0.30 * 100) / 100;
     itens.push({
       rubricaCodigo: '0106',
       descricao: 'Adicional de Periculosidade (30%)',
@@ -711,15 +1046,23 @@ export function processarFolhaEmpregado(
       provento: valPeric,
       desconto: 0,
       memoriaCalculo: {
-        titulo: 'Adicional de Periculosidade (30% s/ Salário Base)',
-        formula: 'Salário Base × 30%',
-        passoAPasso: [
-          `Salário Base contratual: R$ ${salarioBase.toFixed(2)}`,
-          `Alíquota legal fixa (Art. 193 § 1º CLT): 30%`,
-          `Cálculo: R$ ${salarioBase.toFixed(2)} × 30% = R$ ${valPeric.toFixed(2)}`
-        ],
-        baseCalculo: salarioBase,
-        aliquotasOuFatores: { percentual: 30 },
+        titulo: 'Adicional de Periculosidade (30% s/ Salário Efetivo)',
+        formula: propAdm.proporcionalAdmissao
+          ? 'Salário Proporcional de Admissão × 30%'
+          : 'Salário Base × 30%',
+        passoAPasso: propAdm.proporcionalAdmissao
+          ? [
+              `Salário proporcional do mês de admissão (${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias): R$ ${salarioEfetivoMes.toFixed(2)}`,
+              `Alíquota legal fixa (Art. 193 § 1º CLT): 30%`,
+              `Cálculo: R$ ${salarioEfetivoMes.toFixed(2)} × 30% = R$ ${valPeric.toFixed(2)}`
+            ]
+          : [
+              `Salário Base contratual: R$ ${salarioBase.toFixed(2)}`,
+              `Alíquota legal fixa (Art. 193 § 1º CLT): 30%`,
+              `Cálculo: R$ ${salarioBase.toFixed(2)} × 30% = R$ ${valPeric.toFixed(2)}`
+            ],
+        baseCalculo: salarioEfetivoMes,
+        aliquotasOuFatores: { percentual: 30, diasTrabalhados: propAdm.diasTrabalhados },
         fundamentoLegal: 'Art. 193, § 1º da CLT e Súmula nº 191 do TST'
       }
     });
@@ -734,7 +1077,10 @@ export function processarFolhaEmpregado(
         ? 20
         : 10;
     const codInsalub = percInsalub === 40 ? '0109' : percInsalub === 20 ? '0108' : '0107';
-    const valInsalub = Math.round(SALARIO_MINIMO_NACIONAL * (percInsalub / 100) * 100) / 100;
+    const valInsalubIntegral = Math.round(SALARIO_MINIMO_NACIONAL * (percInsalub / 100) * 100) / 100;
+    const valInsalub = propAdm.proporcionalAdmissao
+      ? arredondarMoeda((valInsalubIntegral / propAdm.diasNoMes) * propAdm.diasTrabalhados)
+      : valInsalubIntegral;
     itens.push({
       rubricaCodigo: codInsalub,
       descricao: `Adicional de Insalubridade (${percInsalub}%)`,
@@ -744,14 +1090,23 @@ export function processarFolhaEmpregado(
       desconto: 0,
       memoriaCalculo: {
         titulo: `Adicional de Insalubridade Grau ${percInsalub === 40 ? 'Máximo' : percInsalub === 20 ? 'Médio' : 'Mínimo'} (${percInsalub}%)`,
-        formula: 'Salário Mínimo Nacional × Percentual do Grau',
-        passoAPasso: [
-          `Salário Mínimo Nacional 2026: R$ ${SALARIO_MINIMO_NACIONAL.toFixed(2)}`,
-          `Grau apurado em laudo LTCAT/PPRA: ${percInsalub}%`,
-          `Cálculo: R$ ${SALARIO_MINIMO_NACIONAL.toFixed(2)} × ${percInsalub}% = R$ ${valInsalub.toFixed(2)}`
-        ],
+        formula: propAdm.proporcionalAdmissao
+          ? '((Salário Mínimo Nacional × Percentual) ÷ Dias do Mês) × Dias Trabalhados'
+          : 'Salário Mínimo Nacional × Percentual do Grau',
+        passoAPasso: propAdm.proporcionalAdmissao
+          ? [
+              `Salário Mínimo Nacional 2026: R$ ${SALARIO_MINIMO_NACIONAL.toFixed(2)}`,
+              `Valor mensal integral (${percInsalub}%): R$ ${valInsalubIntegral.toFixed(2)}`,
+              `Proporcionalidade da admissão em ${propAdm.dataAdmissaoFormatada}: ${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias`,
+              `Cálculo: (R$ ${valInsalubIntegral.toFixed(2)} ÷ ${propAdm.diasNoMes}) × ${propAdm.diasTrabalhados} = R$ ${valInsalub.toFixed(2)}`
+            ]
+          : [
+              `Salário Mínimo Nacional 2026: R$ ${SALARIO_MINIMO_NACIONAL.toFixed(2)}`,
+              `Grau apurado em laudo LTCAT/PPRA: ${percInsalub}%`,
+              `Cálculo: R$ ${SALARIO_MINIMO_NACIONAL.toFixed(2)} × ${percInsalub}% = R$ ${valInsalub.toFixed(2)}`
+            ],
         baseCalculo: SALARIO_MINIMO_NACIONAL,
-        aliquotasOuFatores: { salarioMinimo: SALARIO_MINIMO_NACIONAL, percentual: percInsalub },
+        aliquotasOuFatores: { salarioMinimo: SALARIO_MINIMO_NACIONAL, percentual: percInsalub, diasTrabalhados: propAdm.diasTrabalhados },
         fundamentoLegal: 'Art. 192 da CLT e Súmula Vinculante nº 4 do STF'
       }
     });
@@ -1042,7 +1397,7 @@ export function processarFolhaEmpregado(
     });
   }
 
-  // 4. Benefícios Contratuais (Vale Transporte até 6% & Vale Refeição PAT até 20%)
+  // 4. Benefícios Contratuais (Vale Transporte até 6% & Vale Refeição PAT até 20% — proporcionais na admissão)
   const temVTManual = lancamentos.some(l => l.rubricaCodigo === '0301');
   const temVRManual = lancamentos.some(l => l.rubricaCodigo === '0302');
 
@@ -1050,8 +1405,11 @@ export function processarFolhaEmpregado(
     if (!beneficio.ativo) continue;
 
     if (beneficio.tipo === 'VALE_TRANSPORTE' && !temVTManual) {
-      const tetoDescontoVT = salarioBase * 0.06;
-      const valorDescontoVT = Math.min(tetoDescontoVT, beneficio.valorBeneficio);
+      const custoVTPeriodo = propAdm.proporcionalAdmissao
+        ? arredondarMoeda((beneficio.valorBeneficio / propAdm.diasNoMes) * propAdm.diasTrabalhados)
+        : beneficio.valorBeneficio;
+      const tetoDescontoVT = salarioEfetivoMes * 0.06;
+      const valorDescontoVT = Math.min(tetoDescontoVT, custoVTPeriodo);
       const valorArredondado = Math.round(valorDescontoVT * 100) / 100;
 
       if (valorArredondado > 0) {
@@ -1064,42 +1422,59 @@ export function processarFolhaEmpregado(
           desconto: valorArredondado,
           memoriaCalculo: {
             titulo: 'Desconto Legal de Vale Transporte (Art. 4º Lei 7.418/85)',
-            formula: 'Menor valor entre 6% do Salário Base e o Custo do Benefício',
-            passoAPasso: [
-              `Salário Base: R$ ${salarioBase.toFixed(2)}`,
-              `Limite legal de 6%: R$ ${(salarioBase * 0.06).toFixed(2)}`,
-              `Custo total dos vales fornecidos: R$ ${beneficio.valorBeneficio.toFixed(2)}`,
-              `Valor aplicado (menor valor): R$ ${valorArredondado.toFixed(2)}`
-            ],
-            baseCalculo: salarioBase,
-            aliquotasOuFatores: { percentual: '6%', custoTotal: beneficio.valorBeneficio },
+            formula: propAdm.proporcionalAdmissao
+              ? 'Menor valor entre 6% do Salário Proporcional e o Custo Proporcional do Benefício'
+              : 'Menor valor entre 6% do Salário Base e o Custo do Benefício',
+            passoAPasso: propAdm.proporcionalAdmissao
+              ? [
+                  `Salário proporcional do mês (${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias): R$ ${salarioEfetivoMes.toFixed(2)}`,
+                  `Limite legal de 6% sobre o salário proporcional: R$ ${tetoDescontoVT.toFixed(2)}`,
+                  `Custo proporcional dos vales (${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias): R$ ${custoVTPeriodo.toFixed(2)}`,
+                  `Valor aplicado (menor valor): R$ ${valorArredondado.toFixed(2)}`
+                ]
+              : [
+                  `Salário Base: R$ ${salarioBase.toFixed(2)}`,
+                  `Limite legal de 6%: R$ ${(salarioBase * 0.06).toFixed(2)}`,
+                  `Custo total dos vales fornecidos: R$ ${beneficio.valorBeneficio.toFixed(2)}`,
+                  `Valor aplicado (menor valor): R$ ${valorArredondado.toFixed(2)}`
+                ],
+            baseCalculo: salarioEfetivoMes,
+            aliquotasOuFatores: { percentual: '6%', custoTotal: custoVTPeriodo, diasTrabalhados: propAdm.diasTrabalhados },
             fundamentoLegal: 'Art. 4º, Parágrafo Único da Lei nº 7.418/1985'
           }
         });
       }
     } else if (beneficio.tipo === 'VALE_REFEICAO' && beneficio.descontoEmpregado > 0 && !temVRManual) {
-      const tetoPAT = beneficio.valorBeneficio > 0 ? beneficio.valorBeneficio * 0.20 : beneficio.descontoEmpregado;
-      const descontoPAT = Math.round(Math.min(beneficio.descontoEmpregado, tetoPAT) * 100) / 100;
-      itens.push({
-        rubricaCodigo: '0302',
-        descricao: 'Vale Refeição (Coparticipação PAT — até 20%)',
-        tipo: 'DESCONTO',
-        referencia: 'PAT',
-        provento: 0,
-        desconto: descontoPAT,
-        memoriaCalculo: {
-          titulo: 'Desconto de Coparticipação em Alimentação/Refeição (PAT)',
-          formula: 'Coparticipação limitada a até 20% do custo do benefício (PAT)',
-          passoAPasso: [
-            `Valor total do benefício fornecido: R$ ${beneficio.valorBeneficio.toFixed(2)}`,
-            `Teto legal PAT (20%): R$ ${tetoPAT.toFixed(2)}`,
-            `Coparticipação aplicada: R$ ${descontoPAT.toFixed(2)}`
-          ],
-          baseCalculo: beneficio.valorBeneficio,
-          aliquotasOuFatores: { tetoPercentualPAT: '20%', descontoAplicado: descontoPAT },
-          fundamentoLegal: 'Lei nº 6.321/1976 e Decreto nº 10.854/2021 (PAT)'
-        }
-      });
+      const custoVRPeriodo = propAdm.proporcionalAdmissao
+        ? arredondarMoeda((beneficio.valorBeneficio / propAdm.diasNoMes) * propAdm.diasTrabalhados)
+        : beneficio.valorBeneficio;
+      const descontoEmpPeriodo = propAdm.proporcionalAdmissao
+        ? arredondarMoeda((beneficio.descontoEmpregado / propAdm.diasNoMes) * propAdm.diasTrabalhados)
+        : beneficio.descontoEmpregado;
+      const tetoPAT = custoVRPeriodo > 0 ? custoVRPeriodo * 0.20 : descontoEmpPeriodo;
+      const descontoPAT = Math.round(Math.min(descontoEmpPeriodo, tetoPAT) * 100) / 100;
+      if (descontoPAT > 0) {
+        itens.push({
+          rubricaCodigo: '0302',
+          descricao: 'Vale Refeição (Coparticipação PAT — até 20%)',
+          tipo: 'DESCONTO',
+          referencia: 'PAT',
+          provento: 0,
+          desconto: descontoPAT,
+          memoriaCalculo: {
+            titulo: 'Desconto de Coparticipação em Alimentação/Refeição (PAT)',
+            formula: 'Coparticipação limitada a até 20% do custo do benefício (PAT)',
+            passoAPasso: [
+              `Valor do benefício no período${propAdm.proporcionalAdmissao ? ` (${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias)` : ''}: R$ ${custoVRPeriodo.toFixed(2)}`,
+              `Teto legal PAT (20%): R$ ${tetoPAT.toFixed(2)}`,
+              `Coparticipação aplicada: R$ ${descontoPAT.toFixed(2)}`
+            ],
+            baseCalculo: custoVRPeriodo,
+            aliquotasOuFatores: { tetoPercentualPAT: '20%', descontoAplicado: descontoPAT, diasTrabalhados: propAdm.diasTrabalhados },
+            fundamentoLegal: 'Lei nº 6.321/1976 e Decreto nº 10.854/2021 (PAT)'
+          }
+        });
+      }
     }
   }
 
@@ -1136,10 +1511,12 @@ export function processarFolhaEmpregado(
     }
   }
 
-  // 5b. Salário-Família Automático (Portaria MPS/MF nº 13/2026: cota R$ 67,54 se remuneração <= R$ 1.980,38)
+  // 5b. Salário-Família Automático (Portaria MPS/MF nº 13/2026: cota R$ 67,54 se remuneração mensal <= R$ 1.980,38)
   const temSalarioFamiliaManual = lancamentos.some(l => l.rubricaCodigo === '0015');
   const dependentesSalarioFamilia = (empregado.dependentes || []).filter(d => d.salarioFamilia).length;
-  const remuneracaoParaSalFam = baseINSS > 0 ? baseINSS : salarioBase;
+  const remuneracaoParaSalFam = propAdm.proporcionalAdmissao
+    ? Math.max(baseINSS, salarioBase)
+    : (baseINSS > 0 ? baseINSS : salarioBase);
 
   if (
     !temSalarioFamiliaManual &&
@@ -1148,7 +1525,10 @@ export function processarFolhaEmpregado(
     !ehEstagio &&
     remuneracaoParaSalFam <= LIMITE_SALARIO_FAMILIA
   ) {
-    const valorSalarioFamilia = Math.round(dependentesSalarioFamilia * VALOR_COTA_SALARIO_FAMILIA * 100) / 100;
+    const valorIntegralSF = dependentesSalarioFamilia * VALOR_COTA_SALARIO_FAMILIA;
+    const valorSalarioFamilia = propAdm.proporcionalAdmissao
+      ? arredondarMoeda((valorIntegralSF / propAdm.diasNoMes) * propAdm.diasTrabalhados)
+      : Math.round(valorIntegralSF * 100) / 100;
     somaProventos += valorSalarioFamilia;
     itens.push({
       rubricaCodigo: '0015',
@@ -1159,16 +1539,20 @@ export function processarFolhaEmpregado(
       desconto: 0,
       memoriaCalculo: {
         titulo: 'Cota de Salário-Família da Previdência Social (2026)',
-        formula: 'Quantidade de Filhos Elegíveis × R$ 67,54',
+        formula: propAdm.proporcionalAdmissao
+          ? '((Quantidade de Filhos × R$ 67,54) ÷ Dias do Mês) × Dias Trabalhados'
+          : 'Quantidade de Filhos Elegíveis × R$ 67,54',
         passoAPasso: [
-          `Remuneração considerada: R$ ${remuneracaoParaSalFam.toFixed(2)} (dentro do limite de R$ ${LIMITE_SALARIO_FAMILIA.toFixed(2)})`,
+          `Remuneração mensal considerada para enquadramento: R$ ${remuneracaoParaSalFam.toFixed(2)} (limite de R$ ${LIMITE_SALARIO_FAMILIA.toFixed(2)})`,
           `Filhos menores de 14 anos ou inválidos: ${dependentesSalarioFamilia}`,
           `Cota vigente em 2026: R$ ${VALOR_COTA_SALARIO_FAMILIA.toFixed(2)} por dependente`,
-          `Cálculo: ${dependentesSalarioFamilia} × R$ ${VALOR_COTA_SALARIO_FAMILIA.toFixed(2)} = R$ ${valorSalarioFamilia.toFixed(2)}`
+          propAdm.proporcionalAdmissao
+            ? `Proporcionalidade no mês de admissão (Art. 85 Dec. 3.048/99): (R$ ${valorIntegralSF.toFixed(2)} ÷ ${propAdm.diasNoMes}) × ${propAdm.diasTrabalhados} = R$ ${valorSalarioFamilia.toFixed(2)}`
+            : `Cálculo: ${dependentesSalarioFamilia} × R$ ${VALOR_COTA_SALARIO_FAMILIA.toFixed(2)} = R$ ${valorSalarioFamilia.toFixed(2)}`
         ],
         baseCalculo: remuneracaoParaSalFam,
-        aliquotasOuFatores: { cota: VALOR_COTA_SALARIO_FAMILIA, tetoElegibilidade: LIMITE_SALARIO_FAMILIA },
-        fundamentoLegal: 'Art. 65 a 70 da Lei nº 8.213/91 e Portaria MPS/MF nº 13/2026'
+        aliquotasOuFatores: { cota: VALOR_COTA_SALARIO_FAMILIA, tetoElegibilidade: LIMITE_SALARIO_FAMILIA, diasTrabalhados: propAdm.diasTrabalhados },
+        fundamentoLegal: 'Art. 65 a 70 da Lei nº 8.213/91, Art. 85 Dec. 3.048/99 e Portaria MPS/MF nº 13/2026'
       }
     });
   }
@@ -1350,5 +1734,12 @@ export function processarFolhaEmpregado(
     },
     statusPagamento: 'EMITIDO',
     dataEmissao: new Date().toISOString().split('T')[0],
+    diasTrabalhados: propAdm.diasTrabalhados,
+    diasNoMes: propAdm.diasNoMes,
+    dataAdmissao: dataAdmRef,
+    proporcionalAdmissao: propAdm.proporcionalAdmissao,
+    observacaoAdmissao: propAdm.proporcionalAdmissao
+      ? `Admissão em ${propAdm.dataAdmissaoFormatada} (${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias)`
+      : undefined,
   };
 }

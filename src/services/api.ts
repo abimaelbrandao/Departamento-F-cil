@@ -2,7 +2,7 @@ import { Empresa, Empregado, FolhaEmpregado, CompetenciaFolha, LancamentoVariave
 import { EMPRESAS_INICIAIS, EMPREGADOS_INICIAIS, PERIODOS_FERIAS_INICIAIS } from '../data/initialData';
 import { validarCPF } from '../utils/formatters';
 import { calcularFeriasComApropriacao, calcularRescisaoCompleta } from './calculosFeriasRescisao';
-import { processarFolhaEmpregado } from './calculosTrabalhistas';
+import { processarFolhaEmpregado, empregadoElegivelNaCompetencia } from './calculosTrabalhistas';
 
 export interface ResultadoCompetenciaLote {
   competencia: string;
@@ -253,9 +253,7 @@ function recalcularFolhaLocalPorCompetencia(
   );
   if (compExistente?.status === 'FECHADA') return;
 
-  const ativos = empregadosEmpresa.filter(
-    e => e.status !== 'em_admissao' && e.status !== 'desligado'
-  );
+  const ativos = empregadosEmpresa.filter(e => empregadoElegivelNaCompetencia(e, competencia));
   const todosLancs = getLancamentosCache().filter(l => l.competencia === competencia);
   const tipoFolha = (compExistente?.tipoFolha || 'MENSAL') as any;
 
@@ -992,6 +990,14 @@ export const api = {
       if (salvo.status === 'ativo') {
         ensureContratoAdmissaoLocal(salvo);
       }
+      if (empregado.id) {
+        const compsAbertas = getCompetenciasCache().filter(
+          c => c.empresaId === salvo.empresaId && c.status !== 'FECHADA' && c.totalCalculados > 0
+        );
+        for (const compAberta of compsAbertas) {
+          recalcularFolhaLocalPorCompetencia(salvo.empresaId, compAberta.competencia);
+        }
+      }
       return salvo;
     } catch (err: any) {
       if (err.isNotFound || err.isHtmlResponse || err.isBackendUnavailable || err.status === 404) {
@@ -1192,7 +1198,7 @@ export const api = {
         undefined,
         'obter folha da competência'
       );
-      if (res.folhas && res.folhas.length > 0) {
+      if (res.folhas) {
         saveFolhaCompetenciaLocal(empresaId, compDecodificada, res.folhas, res.competencia);
         return res;
       }
@@ -1210,7 +1216,7 @@ export const api = {
           undefined,
           'obter folha da competência'
         );
-        if (res.folhas && res.folhas.length > 0) {
+        if (res.folhas) {
           saveFolhaCompetenciaLocal(empresaId, compDecodificada, res.folhas, res.competencia);
           return res;
         }
@@ -1224,7 +1230,7 @@ export const api = {
       } catch (pathErr) {
         console.warn('[getFolha] Fallback seguro para folha inicial:', pathErr);
         const ativosEmpresa = getEmpregadosCache().filter(
-          e => e.empresaId === empresaId && e.status !== 'em_admissao' && e.status !== 'desligado'
+          e => e.empresaId === empresaId && empregadoElegivelNaCompetencia(e, compDecodificada)
         ).length;
         return {
           competencia: compCache || {
@@ -1299,6 +1305,8 @@ export const api = {
         );
         if (dados.empregadoId) {
           emps = emps.filter(e => e.id === dados.empregadoId);
+        } else {
+          emps = emps.filter(e => empregadoElegivelNaCompetencia(e, dados.competencia));
         }
 
         const calculadas = emps.map(emp => {
@@ -1306,7 +1314,7 @@ export const api = {
           return processarFolhaEmpregado(emp, empresaAlvo, dados.competencia, lancsEmp, (dados.tipoFolha || 'MENSAL') as any);
         });
         const ativosCount = empregadosEmpresa.filter(
-          e => e.status !== 'em_admissao' && e.status !== 'desligado'
+          e => empregadoElegivelNaCompetencia(e, dados.competencia)
         ).length;
 
         const compStatus: CompetenciaFolha = {
@@ -1323,7 +1331,7 @@ export const api = {
           totalEncargosEmpresa: Math.round(calculadas.reduce((acc, f) => acc + f.encargosEmpresa.totalEncargos, 0) * 100) / 100,
           totalFGTS: Math.round(calculadas.reduce((acc, f) => acc + f.encargosEmpresa.fgtsDevido, 0) * 100) / 100,
           errosBloqueantes: [],
-          alertasRevisao: [],
+          alertasRevisao: ativosCount === 0 ? [`Nenhum colaborador ativo possuía admissão vigente até a competência ${dados.competencia}.`] : [],
         };
 
         saveFolhaCompetenciaLocal(dados.empresaId, dados.competencia, calculadas, compStatus);
@@ -1384,15 +1392,12 @@ export const api = {
         const competenciasUnicas = Array.from(
           new Set(dados.competencias.map(c => c.trim()).filter(Boolean))
         );
-        let emps = empregadosEmpresa.filter(
+        let empsBase = empregadosEmpresa.filter(
           e => e.status !== 'em_admissao' && e.status !== 'desligado'
         );
         if (dados.empregadoId) {
-          emps = emps.filter(e => e.id === dados.empregadoId);
+          empsBase = empsBase.filter(e => e.id === dados.empregadoId);
         }
-        const ativosCount = empregadosEmpresa.filter(
-          e => e.status !== 'em_admissao' && e.status !== 'desligado'
-        ).length;
 
         const resultados: ResultadoCompetenciaLote[] = [];
         let processadas = 0;
@@ -1415,7 +1420,14 @@ export const api = {
             continue;
           }
 
-          const folhas = emps.map(emp => {
+          const empsComp = dados.empregadoId
+            ? empsBase
+            : empsBase.filter(e => empregadoElegivelNaCompetencia(e, compStr));
+          const ativosCount = empregadosEmpresa.filter(
+            e => empregadoElegivelNaCompetencia(e, compStr)
+          ).length;
+
+          const folhas = empsComp.map(emp => {
             const lancsEmp = todosLancs.filter(l => l.empregadoId === emp.id && l.competencia === compStr);
             return processarFolhaEmpregado(emp, empresaAlvo, compStr, lancsEmp, (dados.tipoFolha || 'MENSAL') as any);
           });
@@ -1433,7 +1445,7 @@ export const api = {
             totalEncargosEmpresa: Math.round(folhas.reduce((acc, f) => acc + f.encargosEmpresa.totalEncargos, 0) * 100) / 100,
             totalFGTS: Math.round(folhas.reduce((acc, f) => acc + f.encargosEmpresa.fgtsDevido, 0) * 100) / 100,
             errosBloqueantes: [],
-            alertasRevisao: [],
+            alertasRevisao: ativosCount === 0 ? [`Nenhum colaborador ativo possuía admissão vigente até a competência ${compStr}.`] : [],
           };
 
           saveFolhaCompetenciaLocal(dados.empresaId, compStr, folhas, compStatus);
@@ -1656,7 +1668,7 @@ export const api = {
           };
         }
         const ativosCount = getEmpregadosCache().filter(
-          e => e.empresaId === dados.empresaId && e.status !== 'em_admissao' && e.status !== 'desligado'
+          e => e.empresaId === dados.empresaId && empregadoElegivelNaCompetencia(e, dados.competencia)
         ).length;
         const novaComp: CompetenciaFolha = {
           id: `comp-${dados.empresaId}-${dados.competencia.replace(/\D/g, '')}`,
