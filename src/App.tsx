@@ -3774,6 +3774,7 @@ export default function App() {
         onClose={() => setModalRescisaoEmpregado(null)}
         empregado={modalRescisaoEmpregado}
         empresa={empresaAtiva || EMPRESA_PADRAO}
+        periodosFerias={periodosFerias}
         onRescisaoConfirmada={() => {
           const estavaDesligado = modalRescisaoEmpregado?.status === 'desligado';
           carregarDadosCompetencia();

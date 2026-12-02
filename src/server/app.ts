@@ -1902,12 +1902,16 @@ app.use((req, res, next) => {
 
   app.post('/api/rescisao/simular', (req, res) => {
     try {
-      const { empregadoId, motivo, dataDesligamento, tipoAviso, saldoFGTSComprovado, adiantamentoPago, empregado } = req.body || {};
+      const { empregadoId, motivo, dataDesligamento, tipoAviso, saldoFGTSComprovado, adiantamentoPago, empregado, periodosFerias, opcoes } = req.body || {};
       let emp = db.empregados.find(e => e.id === empregadoId);
       if (!emp && empregado && empregado.id === empregadoId) {
         emp = empregado as Empregado;
       }
       if (!emp) return res.status(404).json({ error: 'Empregado não encontrado' });
+
+      const feriasEmp = Array.isArray(periodosFerias) && periodosFerias.length > 0
+        ? (periodosFerias as PeriodoFerias[])
+        : db.ferias.filter(f => f.empregadoId === emp!.id);
 
       const rescisao = calcularRescisaoCompleta(
         emp,
@@ -1915,7 +1919,9 @@ app.use((req, res, next) => {
         dataDesligamento,
         tipoAviso,
         Number(saldoFGTSComprovado || 0),
-        Number(adiantamentoPago || 0)
+        Number(adiantamentoPago || 0),
+        feriasEmp,
+        opcoes || {}
       );
 
       res.json(rescisao);

@@ -458,6 +458,28 @@ export type MotivoRescisao =
   | 'TERMINO_CONTRATO_EXPERIENCIA'
   | 'RESCISAO_ANTECIPADA_EXPERIENCIA';
 
+export interface OpcoesRescisao {
+  // Controle de Férias Devidas na Rescisão
+  diasFeriasVencidasOverride?: number | null;
+  incluirDobraFerias?: boolean;
+  incluirFeriasProporcionais?: boolean;
+  incluirFeriasAvisoPrevio?: boolean;
+  // Controle de Descontos na Rescisão ("descontar ou não valores")
+  aplicarDescontos?: boolean;
+  descontarINSS?: boolean;
+  descontarIRRF?: boolean;
+  descontarAvisoPrevio?: boolean;
+  descontarAdiantamento?: boolean;
+  descontarAdiantamento13?: boolean;
+  adiantamento13Pago?: number;
+  descontarPensao?: boolean;
+  descontarFaltas?: boolean;
+  faltasDiasDesconto?: number;
+  descontarOutros?: boolean;
+  outrosDescontosValor?: number;
+  outrosDescontosDescricao?: string;
+}
+
 export interface RescisaoSimulada {
   id: string;
   empregadoId: string;
@@ -478,9 +500,34 @@ export interface RescisaoSimulada {
   tercoFeriasConstitucional?: number;
   feriasVencidasBase?: number;
   tercoFeriasVencidas?: number;
+  diasFeriasVencidas?: number;
+  diasFeriasVencidasDobradas?: number;
+  feriasDobradasBase?: number;
+  tercoFeriasDobradas?: number;
+  feriasDobradasComTerco?: number;
+  avosFeriasAvisoPrevio?: number;
+  feriasAvisoPrevioBase?: number;
+  tercoFeriasAvisoPrevio?: number;
+  feriasAvisoPrevioComTerco?: number;
+  totalFeriasDevidas?: number;
   avosDecimoTerceiro?: number;
   avosFerias?: number;
   periodoAquisitivoVencido?: string;
+  detalhamentoFerias?: {
+    periodosVencidos: {
+      inicio: string;
+      fim: string;
+      concessivoFim: string;
+      diasDireito: number;
+      diasGozados: number;
+      diasDevidos: number;
+      emDobro: boolean;
+      origem: 'SISTEMA' | 'ADMISSAO' | 'MANUAL';
+    }[];
+    periodoProporcionalInicio: string;
+    periodoProporcionalFim: string;
+    observacao?: string;
+  };
   remuneracaoMesAnterior?: number;
   codigoAfastamento?: string; // ex: 'SJ2'
   causaAfastamentoDescricao?: string; // ex: 'Despedida sem justa causa, pelo empregador'
@@ -493,12 +540,17 @@ export interface RescisaoSimulada {
     inssSaldoSalario: number;
     irrfRescisao: number;
     adiantamentoJaPago: number;
+    adiantamento13Pago?: number;
     outrosDescontos: number; // INSS 13º
     inssDecimoTerceiro?: number;
     irrfDecimoTerceiro?: number;
     avisoPrevioDescontado?: number;
     pensaoAlimenticia?: number;
+    faltasDescontadas?: number;
+    outrosDescontosManuais?: number;
+    outrosDescontosDescricao?: string;
   };
+  opcoesAplicadas?: OpcoesRescisao;
   totalBruto: number;
   totalDescontos: number;
   liquidoRescisao: number;

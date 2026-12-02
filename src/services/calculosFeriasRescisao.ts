@@ -1,4 +1,4 @@
-import { Empregado, RescisaoSimulada, MotivoRescisao } from '../types/dp';
+import { Empregado, RescisaoSimulada, MotivoRescisao, PeriodoFerias, OpcoesRescisao } from '../types/dp';
 import {
   SALARIO_MINIMO_NACIONAL,
   TABELA_REDUCAO_FERIAS_FALTAS,
@@ -229,13 +229,41 @@ export function obterDescricaoCausaAfastamento(motivo: MotivoRescisao): string {
   }
 }
 
+function formatarDataISOParaBR(iso: string): string {
+  if (!iso || !iso.includes('-')) return iso || '';
+  const partes = iso.split('T')[0].split('-');
+  if (partes.length !== 3) return iso;
+  return `${partes[2]}/${partes[1]}/${partes[0]}`;
+}
+
+function adicionarAnosISO(data: Date, anos: number): Date {
+  const res = new Date(data);
+  res.setFullYear(res.getFullYear() + anos);
+  return res;
+}
+
+function adicionarDiasISO(data: Date, dias: number): Date {
+  const res = new Date(data);
+  res.setDate(res.getDate() + dias);
+  return res;
+}
+
+function paraISO(data: Date): string {
+  const y = data.getFullYear();
+  const m = String(data.getMonth() + 1).padStart(2, '0');
+  const d = String(data.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function calcularRescisaoCompleta(
   empregado: Empregado,
   motivo: MotivoRescisao,
   dataDesligamento: string,
   tipoAviso: 'TRABALHADO' | 'INDENIZADO' | 'DISPENSADO' = 'INDENIZADO',
   saldoFGTSAtualComprovado: number = 0,
-  adiantamentoJaPagoNaCompetencia: number = 0
+  adiantamentoJaPagoNaCompetencia: number = 0,
+  periodosFeriasEmpregado: PeriodoFerias[] = [],
+  opcoes: OpcoesRescisao = {}
 ): RescisaoSimulada {
   const salarioBase = calcularRemuneracaoBaseComAdicionais(empregado);
   const salarioDia = salarioBase / 30;
@@ -255,6 +283,17 @@ export function calcularRescisaoCompleta(
   }
   anosCompletos = Math.max(0, anosCompletos);
 
+  // Opções de descontos e férias
+  const aplicarDescontos = opcoes.aplicarDescontos !== false;
+  const descontarINSS = aplicarDescontos && opcoes.descontarINSS !== false;
+  const descontarIRRF = aplicarDescontos && opcoes.descontarIRRF !== false;
+  const descontarAvisoPrevio = aplicarDescontos && opcoes.descontarAvisoPrevio !== false;
+  const descontarAdiantamento = aplicarDescontos && opcoes.descontarAdiantamento !== false;
+  const descontarAdiantamento13 = aplicarDescontos && opcoes.descontarAdiantamento13 !== false;
+  const descontarPensao = aplicarDescontos && opcoes.descontarPensao !== false;
+  const descontarFaltas = aplicarDescontos && Boolean(opcoes.descontarFaltas);
+  const descontarOutros = aplicarDescontos && Boolean(opcoes.descontarOutros);
+
   // 1. Aviso Prévio Proporcional (Lei nº 12.506/2011) ou Indenização Art. 479 CLT
   let diasAvisoTotal = 30;
   if (motivo === 'SEM_JUSTA_CAUSA_EMPREGADOR' || motivo === 'RESCISAO_INDIRETA' || motivo === 'ACORDO_CONSENSUAL_484A') {
@@ -263,7 +302,7 @@ export function calcularRescisaoCompleta(
 
   let diasAvisoIndenizado = 0;
   let valorAvisoPrevio = 0;
-  let avisoPrevioDescontado = 0;
+  let avisoPrevioDescontadoBruto = 0;
 
   if (motivo === 'RESCISAO_ANTECIPADA_EXPERIENCIA') {
     // Art. 479 CLT: indenização de 50% dos dias faltantes para o término previsto da experiência
@@ -281,7 +320,7 @@ export function calcularRescisaoCompleta(
   } else if (motivo === 'PEDIDO_DEMISSAO_EMPREGADO') {
     if (tipoAviso === 'INDENIZADO') {
       // Art. 487 § 2º CLT: desconto limitado a 30 dias quando empregado não cumpre e empresa não dispensa
-      avisoPrevioDescontado = Math.round(salarioBase * 100) / 100;
+      avisoPrevioDescontadoBruto = Math.round(salarioBase * 100) / 100;
     }
   } else if (tipoAviso === 'INDENIZADO') {
     diasAvisoIndenizado = diasAvisoTotal;
@@ -301,20 +340,36 @@ export function calcularRescisaoCompleta(
     }
   }
 
+  const avisoPrevioDescontado = descontarAvisoPrevio ? avisoPrevioDescontadoBruto : 0;
+
   // Data do Aviso Prévio
   let dataAviso = '';
   if (tipoAviso === 'TRABALHADO') {
     const dAviso = new Date(dDesligamento);
     dAviso.setDate(dAviso.getDate() - 30);
-    dataAviso = dAviso.toISOString().split('T')[0];
+    dataAviso = paraISO(dAviso);
   } else {
     dataAviso = dataDesligamento;
   }
 
   // 2. Saldo de Salário (dias trabalhados no mês do desligamento)
   const diaDoMesDesligamento = dDesligamento.getDate();
-  const saldoSalarioDias = diaDoMesDesligamento;
+  const mesmoMesAdmissao =
+    dAdmissao.getFullYear() === dDesligamento.getFullYear() &&
+    dAdmissao.getMonth() === dDesligamento.getMonth();
+  const saldoSalarioDias = dDesligamento < dAdmissao
+    ? 0
+    : mesmoMesAdmissao
+    ? Math.max(1, diaDoMesDesligamento - dAdmissao.getDate() + 1)
+    : diaDoMesDesligamento;
   const valorSaldoSalario = Math.round((salarioDia * saldoSalarioDias) * 100) / 100;
+
+  // Faltas injustificadas no mês (quando habilitado pelo operador)
+  const faltasDiasEfetivos = descontarFaltas
+    ? Math.min(saldoSalarioDias, Math.max(0, Math.floor(Number(opcoes.faltasDiasDesconto || 0))))
+    : 0;
+  const faltasDescontadas = Math.round((salarioDia * faltasDiasEfetivos) * 100) / 100;
+  const baseSaldoTributavel = Math.max(0, Math.round((valorSaldoSalario - faltasDescontadas) * 100) / 100);
 
   // 3. 13º Salário Proporcional (avos trabalhados no ano corrente - fração >= 15 dias no mês = 1 avo)
   let avos13 = 0;
@@ -324,7 +379,6 @@ export function calcularRescisaoCompleta(
 
   avos13 = Math.max(0, mesFim13 - mesInicio13);
   if (dAdmissao.getFullYear() === anoDesligamento && dAdmissao.getMonth() === mesFim13) {
-    // Admitido e demitido no mesmo mês: verifica dias trabalhados
     const diasTrabMesmoMes = dDesligamento.getDate() - dAdmissao.getDate() + 1;
     avos13 = diasTrabMesmoMes >= 15 ? 1 : 0;
   } else {
@@ -337,7 +391,15 @@ export function calcularRescisaoCompleta(
       avos13 += 1;
     }
   }
-  avos13 = Math.min(12, Math.max(0, avos13));
+  avos13 = dDesligamento < dAdmissao ? 0 : Math.min(12, Math.max(0, avos13));
+
+  const avosProjecaoAviso =
+    motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' &&
+    (motivo === 'SEM_JUSTA_CAUSA_EMPREGADOR' || motivo === 'RESCISAO_INDIRETA' || motivo === 'ACORDO_CONSENSUAL_484A') &&
+    (tipoAviso === 'INDENIZADO' || (tipoAviso === 'TRABALHADO' && diasAvisoIndenizado >= 15)) &&
+    diasAvisoIndenizado >= 15
+      ? Math.floor(diasAvisoIndenizado / 30) + ((diasAvisoIndenizado % 30) >= 15 ? 1 : 0)
+      : 0;
 
   let decimoTerceiroProporcional = 0;
   let decimoTerceiroIndenizado = 0;
@@ -346,60 +408,234 @@ export function calcularRescisaoCompleta(
     decimoTerceiroProporcional = Math.round(((salarioBase / 12) * avos13) * 100) / 100;
 
     // Reflexo do aviso prévio indenizado na projeção do 13º (CLT Art. 487 §1º)
-    if (
-      tipoAviso === 'INDENIZADO' &&
-      (motivo === 'SEM_JUSTA_CAUSA_EMPREGADOR' || motivo === 'RESCISAO_INDIRETA' || motivo === 'ACORDO_CONSENSUAL_484A') &&
-      diasAvisoIndenizado >= 15
-    ) {
-      const avosProjecaoAviso = Math.max(1, Math.floor(diasAvisoIndenizado / 30));
+    if (avosProjecaoAviso > 0) {
       decimoTerceiroIndenizado = Math.round(((salarioBase / 12) * avosProjecaoAviso) * 100) / 100;
     }
   }
 
-  // 4. Férias Proporcionais + 1/3 Constitucional (33,33%)
+  // 4. FÉRIAS DEVIDAS NA RESCISÃO (Vencidas + Dobra Art. 137 + Proporcionais + Aviso Prévio + 1/3)
+  // 4A. Férias Vencidas (Períodos Aquisitivos Completos não gozados — devidas inclusive na Justa Causa, Art. 146 CLT / Súmula 171 TST)
+  const periodosDoEmpregado = (periodosFeriasEmpregado || [])
+    .filter(p => p.empregadoId === empregado.id)
+    .sort((a, b) => a.periodoAquisitivoInicio.localeCompare(b.periodoAquisitivoInicio));
+
+  const periodosVencidosDetalhe: NonNullable<RescisaoSimulada['detalhamentoFerias']>['periodosVencidos'] = [];
+  const periodosRegistradosFins: string[] = [];
+
+  for (const pf of periodosDoEmpregado) {
+    periodosRegistradosFins.push(pf.periodoAquisitivoFim);
+    if (pf.periodoAquisitivoFim <= dataDesligamento) {
+      const saldo = Math.max(
+        0,
+        pf.saldoDiasRestantes !== undefined
+          ? pf.saldoDiasRestantes
+          : Math.max(0, (pf.saldoDiasDireito || 30) - (pf.diasGozados || 0))
+      );
+      if (saldo > 0) {
+        const emDobro = Boolean(pf.periodoConcessivoFim && dataDesligamento > pf.periodoConcessivoFim);
+        periodosVencidosDetalhe.push({
+          inicio: pf.periodoAquisitivoInicio,
+          fim: pf.periodoAquisitivoFim,
+          concessivoFim: pf.periodoConcessivoFim,
+          diasDireito: pf.saldoDiasDireito || 30,
+          diasGozados: pf.diasGozados || 0,
+          diasDevidos: saldo,
+          emDobro,
+          origem: 'SISTEMA',
+        });
+      }
+    }
+  }
+
+  const ultimoFimRegistrado = periodosRegistradosFins.length > 0
+    ? periodosRegistradosFins[periodosRegistradosFins.length - 1]
+    : null;
+
+  let observacaoFerias = '';
+
+  if (anosCompletos >= 1 && !ehEstagio && !ehDiretor) {
+    // Verifica períodos completos após o último período registrado (ou o último período completo se não houver histórico)
+    const periodosCalculadosAdmissao: typeof periodosVencidosDetalhe = [];
+    for (let i = 0; i < anosCompletos; i++) {
+      const dIni = adicionarAnosISO(dAdmissao, i);
+      const dFim = adicionarDiasISO(adicionarAnosISO(dAdmissao, i + 1), -1);
+      const dConcessivoFim = adicionarAnosISO(dFim, 1);
+      const isoIni = paraISO(dIni);
+      const isoFim = paraISO(dFim);
+      const isoConc = paraISO(dConcessivoFim);
+
+      if (ultimoFimRegistrado) {
+        // Se já passou do último período registrado em Férias, esse período completo ainda não foi lançado/gozado
+        const jaCoberto = periodosDoEmpregado.some(pf => {
+          const diffMs = Math.abs(new Date(pf.periodoAquisitivoFim + 'T00:00:00').getTime() - dFim.getTime());
+          return diffMs <= 10 * 24 * 60 * 60 * 1000;
+        });
+        if (!jaCoberto && isoFim > ultimoFimRegistrado && isoFim <= dataDesligamento) {
+          periodosCalculadosAdmissao.push({
+            inicio: isoIni,
+            fim: isoFim,
+            concessivoFim: isoConc,
+            diasDireito: 30,
+            diasGozados: 0,
+            diasDevidos: 30,
+            emDobro: dataDesligamento > isoConc,
+            origem: 'ADMISSAO',
+          });
+        }
+      } else {
+        periodosCalculadosAdmissao.push({
+          inicio: isoIni,
+          fim: isoFim,
+          concessivoFim: isoConc,
+          diasDireito: 30,
+          diasGozados: 0,
+          diasDevidos: 30,
+          emDobro: dataDesligamento > isoConc,
+          origem: 'ADMISSAO',
+        });
+      }
+    }
+
+    if (ultimoFimRegistrado) {
+      periodosVencidosDetalhe.push(...periodosCalculadosAdmissao);
+    } else if (periodosCalculadosAdmissao.length > 0) {
+      // Sem histórico no módulo de Férias: inclui automaticamente o período aquisitivo completo mais recente
+      // e informa se há períodos anteriores sem registro para revisão pelo DP
+      const maisRecente = periodosCalculadosAdmissao[periodosCalculadosAdmissao.length - 1];
+      periodosVencidosDetalhe.push(maisRecente);
+      if (periodosCalculadosAdmissao.length > 1) {
+        observacaoFerias = `Colaborador possui ${periodosCalculadosAdmissao.length} períodos aquisitivos completos desde a admissão sem histórico lançado no módulo Férias. Considerado automaticamente o último período (${formatarDataISOParaBR(maisRecente.inicio)} a ${formatarDataISOParaBR(maisRecente.fim)}); ajuste os dias abaixo caso haja outros períodos vencidos em aberto.`;
+      }
+    }
+  }
+
+  const diasVencidosAutomatico = periodosVencidosDetalhe.reduce((acc, p) => acc + p.diasDevidos, 0);
+  const diasDobradosAutomatico = periodosVencidosDetalhe
+    .filter(p => p.emDobro)
+    .reduce((acc, p) => acc + p.diasDevidos, 0);
+
+  const diasFeriasVencidas =
+    opcoes.diasFeriasVencidasOverride !== undefined && opcoes.diasFeriasVencidasOverride !== null
+      ? Math.max(0, Number(opcoes.diasFeriasVencidasOverride) || 0)
+      : diasVencidosAutomatico;
+
+  const incluirDobraFerias = opcoes.incluirDobraFerias !== false;
+  const diasFeriasVencidasDobradas = incluirDobraFerias
+    ? Math.min(diasFeriasVencidas, diasDobradosAutomatico)
+    : 0;
+
+  let feriasVencidasBase = 0;
+  let tercoFeriasVencidas = 0;
+  let feriasVencidasComTerco = 0;
+  let feriasDobradasBase = 0;
+  let tercoFeriasDobradas = 0;
+  let feriasDobradasComTerco = 0;
+
+  if (diasFeriasVencidas > 0) {
+    feriasVencidasBase = Math.round((salarioDia * diasFeriasVencidas) * 100) / 100;
+    tercoFeriasVencidas = ehEstagio ? 0 : Math.round((feriasVencidasBase / 3) * 100) / 100;
+    feriasVencidasComTerco = Math.round((feriasVencidasBase + tercoFeriasVencidas) * 100) / 100;
+  }
+
+  if (diasFeriasVencidasDobradas > 0) {
+    feriasDobradasBase = Math.round((salarioDia * diasFeriasVencidasDobradas) * 100) / 100;
+    tercoFeriasDobradas = ehEstagio ? 0 : Math.round((feriasDobradasBase / 3) * 100) / 100;
+    feriasDobradasComTerco = Math.round((feriasDobradasBase + tercoFeriasDobradas) * 100) / 100;
+  }
+
+  const periodoAquisitivoVencido = periodosVencidosDetalhe.length > 0
+    ? periodosVencidosDetalhe
+        .map(p => `${formatarDataISOParaBR(p.inicio)} a ${formatarDataISOParaBR(p.fim)}`)
+        .join(' | ')
+    : undefined;
+
+  // 4B. Férias Proporcionais + 1/3 Constitucional (33,33%)
   let ultimoAniversarioAdmissao = new Date(anoDesligamento, dAdmissao.getMonth(), dAdmissao.getDate());
   if (ultimoAniversarioAdmissao > dDesligamento) {
     ultimoAniversarioAdmissao = new Date(anoDesligamento - 1, dAdmissao.getMonth(), dAdmissao.getDate());
   }
 
-  let avosFerias = (dDesligamento.getFullYear() - ultimoAniversarioAdmissao.getFullYear()) * 12 + (dDesligamento.getMonth() - ultimoAniversarioAdmissao.getMonth());
-  if (dDesligamento.getDate() < ultimoAniversarioAdmissao.getDate()) {
-    const diasFrac = dDesligamento.getDate() - ultimoAniversarioAdmissao.getDate() + 30;
-    if (diasFrac >= 15) avosFerias = Math.max(0, avosFerias); // já conta o avo parcial
-    else avosFerias = Math.max(0, avosFerias - 1);
-  } else {
-    const diasFrac = dDesligamento.getDate() - ultimoAniversarioAdmissao.getDate() + 1;
-    if (diasFrac >= 15 && avosFerias < 12) avosFerias += 1;
+  let avosFerias = dDesligamento < dAdmissao
+    ? 0
+    : (dDesligamento.getFullYear() - ultimoAniversarioAdmissao.getFullYear()) * 12 +
+      (dDesligamento.getMonth() - ultimoAniversarioAdmissao.getMonth());
+  if (dDesligamento >= dAdmissao) {
+    if (dDesligamento.getDate() < ultimoAniversarioAdmissao.getDate()) {
+      const diasFrac = dDesligamento.getDate() - ultimoAniversarioAdmissao.getDate() + 30;
+      if (diasFrac >= 15) avosFerias = Math.max(0, avosFerias);
+      else avosFerias = Math.max(0, avosFerias - 1);
+    } else {
+      const diasFrac = dDesligamento.getDate() - ultimoAniversarioAdmissao.getDate() + 1;
+      if (diasFrac >= 15 && avosFerias < 12) avosFerias += 1;
+    }
   }
   avosFerias = Math.min(12, Math.max(0, avosFerias));
 
+  const incluirFeriasProporcionais = opcoes.incluirFeriasProporcionais !== false;
   let feriasProporcionaisBase = 0;
   let tercoFeriasConstitucional = 0;
   let feriasProporcionaisComTerco = 0;
-  let feriasVencidasBase = 0;
-  let tercoFeriasVencidas = 0;
-  let feriasVencidasComTerco = 0;
 
-  if (motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR') {
+  if (motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' && incluirFeriasProporcionais) {
     feriasProporcionaisBase = Math.round(((salarioBase / 12) * avosFerias) * 100) / 100;
-    tercoFeriasConstitucional = Math.round((feriasProporcionaisBase / 3) * 100) / 100;
+    tercoFeriasConstitucional = ehEstagio ? 0 : Math.round((feriasProporcionaisBase / 3) * 100) / 100;
     feriasProporcionaisComTerco = Math.round((feriasProporcionaisBase + tercoFeriasConstitucional) * 100) / 100;
   }
 
+  // 4C. Férias sobre Aviso Prévio Indenizado + 1/3 (Art. 487 § 1º CLT & OJ 82 SDI-1 TST)
+  const incluirFeriasAvisoPrevio = opcoes.incluirFeriasAvisoPrevio !== false;
+  const avosFeriasAvisoPrevio =
+    motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' && incluirFeriasAvisoPrevio && avosProjecaoAviso > 0
+      ? avosProjecaoAviso
+      : 0;
+  const feriasAvisoPrevioBase = avosFeriasAvisoPrevio > 0
+    ? Math.round(((salarioBase / 12) * avosFeriasAvisoPrevio) * 100) / 100
+    : 0;
+  const tercoFeriasAvisoPrevio = feriasAvisoPrevioBase > 0 && !ehEstagio
+    ? Math.round((feriasAvisoPrevioBase / 3) * 100) / 100
+    : 0;
+  const feriasAvisoPrevioComTerco = Math.round((feriasAvisoPrevioBase + tercoFeriasAvisoPrevio) * 100) / 100;
+
+  const totalFeriasDevidas = Math.round((
+    feriasVencidasComTerco +
+    feriasDobradasComTerco +
+    feriasProporcionaisComTerco +
+    feriasAvisoPrevioComTerco
+  ) * 100) / 100;
+
   // 5. Dedução Previdenciária (INSS 2026) e IRRF 2026 (Lei 15.270/2025)
   const dependentesIRRF = (empregado.dependentes || []).filter(d => d.irrf).length;
-  const inssSaldoSalario = !ehEstagio ? calcularINSSProgressivo(valorSaldoSalario).valorTotal : 0;
+  const inssSaldoSalario = !ehEstagio && descontarINSS
+    ? calcularINSSProgressivo(baseSaldoTributavel).valorTotal
+    : 0;
   const base13Tributavel = Math.round((decimoTerceiroProporcional + decimoTerceiroIndenizado) * 100) / 100;
-  const inss13 = !ehEstagio ? calcularINSSProgressivo(base13Tributavel).valorTotal : 0;
+  const inss13 = !ehEstagio && descontarINSS
+    ? calcularINSSProgressivo(base13Tributavel).valorTotal
+    : 0;
 
-  // Férias indenizadas (+1/3) e Aviso Prévio indenizado são ISENTOS de IRRF (Súmula 386 STJ / Art. 6º V Lei 7.713)
-  const irrfRescisao = !ehEstagio ? calcularIRRF(valorSaldoSalario, inssSaldoSalario, dependentesIRRF).valorTotal : 0;
-  const irrfDecimoTerceiro = !ehEstagio ? calcularIRRF(base13Tributavel, inss13, dependentesIRRF).valorTotal : 0;
+  // Férias indenizadas (+1/3) e Aviso Prévio indenizado são ISENTOS de INSS e IRRF (Súmula 386 STJ / Art. 6º V Lei 7.713)
+  const irrfRescisao = !ehEstagio && descontarIRRF
+    ? calcularIRRF(baseSaldoTributavel, inssSaldoSalario, dependentesIRRF).valorTotal
+    : 0;
+  const irrfDecimoTerceiro = !ehEstagio && descontarIRRF
+    ? calcularIRRF(base13Tributavel, inss13, dependentesIRRF).valorTotal
+    : 0;
+
+  const adiantamentoEfetivo = descontarAdiantamento
+    ? Math.max(0, Math.round(Number(adiantamentoJaPagoNaCompetencia || 0) * 100) / 100)
+    : 0;
+  const adiantamento13Efetivo = descontarAdiantamento13
+    ? Math.max(0, Math.round(Number(opcoes.adiantamento13Pago || 0) * 100) / 100)
+    : 0;
 
   // Pensão alimentícia em TRCT se configurada no cadastro do colaborador
   const percPensaoTRCT = Number(empregado.pensaoAlimenticiaPercentualTRCT || empregado.pensaoAlimenticiaPercentual || 0);
-  const pensaoAlimenticia = percPensaoTRCT > 0
-    ? Math.round(Math.max(0, (valorSaldoSalario + decimoTerceiroProporcional - inssSaldoSalario - inss13)) * (percPensaoTRCT / 100) * 100) / 100
+  const pensaoAlimenticia = descontarPensao && percPensaoTRCT > 0
+    ? Math.round(Math.max(0, (baseSaldoTributavel + decimoTerceiroProporcional - inssSaldoSalario - inss13)) * (percPensaoTRCT / 100) * 100) / 100
+    : 0;
+
+  const outrosDescontosManuais = descontarOutros
+    ? Math.max(0, Math.round(Number(opcoes.outrosDescontosValor || 0) * 100) / 100)
     : 0;
 
   // 6. Multa Rescisória do FGTS (40% sem justa causa / indireta / antecipada empregador; 20% acordo 484-A)
@@ -456,19 +692,23 @@ export function calcularRescisaoCompleta(
     valorAvisoPrevio +
     decimoTerceiroProporcional +
     decimoTerceiroIndenizado +
-    feriasVencidasComTerco +
-    feriasProporcionaisComTerco
+    totalFeriasDevidas
   ) * 100) / 100;
 
-  const totalDescontos = Math.round((
-    inssSaldoSalario +
-    irrfRescisao +
-    inss13 +
-    irrfDecimoTerceiro +
-    adiantamentoJaPagoNaCompetencia +
-    avisoPrevioDescontado +
-    pensaoAlimenticia
-  ) * 100) / 100;
+  const totalDescontos = aplicarDescontos
+    ? Math.round((
+        inssSaldoSalario +
+        irrfRescisao +
+        inss13 +
+        irrfDecimoTerceiro +
+        adiantamentoEfetivo +
+        adiantamento13Efetivo +
+        avisoPrevioDescontado +
+        pensaoAlimenticia +
+        faltasDescontadas +
+        outrosDescontosManuais
+      ) * 100) / 100
+    : 0;
 
   const liquidoRescisao = Math.max(0, Math.round((totalBruto - totalDescontos) * 100) / 100);
 
@@ -496,8 +736,25 @@ export function calcularRescisaoCompleta(
     tercoFeriasConstitucional,
     feriasVencidasBase,
     tercoFeriasVencidas,
-    avosDecimoTerceiro: avos13,
-    avosFerias,
+    diasFeriasVencidas,
+    diasFeriasVencidasDobradas,
+    feriasDobradasBase,
+    tercoFeriasDobradas,
+    feriasDobradasComTerco,
+    avosFeriasAvisoPrevio,
+    feriasAvisoPrevioBase,
+    tercoFeriasAvisoPrevio,
+    feriasAvisoPrevioComTerco,
+    totalFeriasDevidas,
+    avosDecimoTerceiro: motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' ? avos13 : 0,
+    avosFerias: motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' ? avosFerias : 0,
+    periodoAquisitivoVencido,
+    detalhamentoFerias: {
+      periodosVencidos: periodosVencidosDetalhe,
+      periodoProporcionalInicio: paraISO(ultimoAniversarioAdmissao),
+      periodoProporcionalFim: dataDesligamento,
+      observacao: observacaoFerias || undefined,
+    },
     remuneracaoMesAnterior: salarioBase,
     codigoAfastamento: obterCodigoAfastamento(motivo),
     causaAfastamentoDescricao: obterDescricaoCausaAfastamento(motivo),
@@ -509,17 +766,36 @@ export function calcularRescisaoCompleta(
     descontos: {
       inssSaldoSalario,
       irrfRescisao,
-      adiantamentoJaPago: adiantamentoJaPagoNaCompetencia,
+      adiantamentoJaPago: adiantamentoEfetivo,
+      adiantamento13Pago: adiantamento13Efetivo,
       outrosDescontos: inss13,
       inssDecimoTerceiro: inss13,
       irrfDecimoTerceiro,
       avisoPrevioDescontado,
       pensaoAlimenticia,
+      faltasDescontadas,
+      outrosDescontosManuais,
+      outrosDescontosDescricao: descontarOutros ? (opcoes.outrosDescontosDescricao?.trim() || 'Outros Descontos Rescisórios') : undefined,
+    },
+    opcoesAplicadas: {
+      ...opcoes,
+      aplicarDescontos,
+      descontarINSS,
+      descontarIRRF,
+      descontarAvisoPrevio,
+      descontarAdiantamento,
+      descontarAdiantamento13,
+      descontarPensao,
+      descontarFaltas,
+      descontarOutros,
+      incluirDobraFerias,
+      incluirFeriasProporcionais,
+      incluirFeriasAvisoPrevio,
     },
     totalBruto,
     totalDescontos,
     liquidoRescisao,
-    dataLimitePagamento: dLimite.toISOString().split('T')[0],
+    dataLimitePagamento: paraISO(dLimite),
     demonstrativoFGTS: {
       competenciasCalculadas: demonstrativoFGTSCompetencias,
       totalCalculado: Math.round(totalDevido * 100) / 100,

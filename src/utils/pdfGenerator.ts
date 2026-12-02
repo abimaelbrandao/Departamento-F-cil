@@ -1025,11 +1025,21 @@ function desenharTRCTPagina1(
   curY += 4.0;
 
   // Dados das Verbas Rescisórias pré-impressas
-  const avos13 = rescisao.avosDecimoTerceiro || 9;
-  const avosFerias = rescisao.avosFerias || 3;
-  const diasAviso = rescisao.diasAvisoIndenizado || 3;
+  const avos13 = rescisao.avosDecimoTerceiro ?? 0;
+  const avosFerias = rescisao.avosFerias ?? 0;
+  const diasAviso = rescisao.diasAvisoIndenizado ?? 0;
   const feriasPropBase = rescisao.feriasProporcionaisBase ?? Math.round((rescisao.feriasProporcionaisComTerco * 0.75) * 100) / 100;
-  const tercoFerias = rescisao.tercoFeriasConstitucional ?? Math.round((rescisao.feriasProporcionaisComTerco * 0.25) * 100) / 100;
+  const feriasVencBase = rescisao.feriasVencidasBase ?? Math.round(((rescisao.feriasVencidasComTerco || 0) * 0.75) * 100) / 100;
+  const feriasDobrBase = rescisao.feriasDobradasBase ?? 0;
+  const feriasAvisoBase = rescisao.feriasAvisoPrevioBase ?? 0;
+  const tercoFerias =
+    (rescisao.tercoFeriasConstitucional ?? Math.round((rescisao.feriasProporcionaisComTerco * 0.25) * 100) / 100) +
+    (rescisao.tercoFeriasVencidas ?? Math.round(((rescisao.feriasVencidasComTerco || 0) * 0.25) * 100) / 100) +
+    (rescisao.tercoFeriasDobradas ?? 0) +
+    (rescisao.tercoFeriasAvisoPrevio ?? 0);
+  const periodoVencidoLabel = rescisao.periodoAquisitivoVencido
+    ? rescisao.periodoAquisitivoVencido.split(' | ')[0]
+    : '/ / a / /';
 
   const verbasMatriz: Array<[string, number, string, number, string, number]> = [
     [
@@ -1073,23 +1083,30 @@ function desenharTRCTPagina1(
       feriasPropBase,
     ],
     [
-      '66.1 Férias Venc. Per. Aquis. \n/ / a / /',
-      rescisao.feriasVencidasBase || 0,
+      `66.1 Férias Venc. Per. Aquis. \n${periodoVencidoLabel}`,
+      feriasVencBase,
       '68 Terço Constituc. de Férias',
-      tercoFerias,
+      Math.round(tercoFerias * 100) / 100,
       `69 Aviso Prévio Indenizado ${diasAviso} \ndias`,
       rescisao.valorAvisoPrevio,
     ],
     [
       '70 13º Salário (Aviso Prévio \nIndenizado)',
       rescisao.decimoTerceiroIndenizado || 0,
-      '71 Férias (Aviso Prévio \nIndenizado)',
-      0,
+      `71 Férias (Aviso Prévio \nIndenizado)${rescisao.avosFeriasAvisoPrevio ? ` ${rescisao.avosFeriasAvisoPrevio}/12` : ''}`,
+      feriasAvisoBase,
       '99 Ajuste do Saldo Devedor',
       0,
     ],
-    // Linha vazia 1
-    ['', 0, '', 0, '', 0],
+    // Linha adicional: Dobra de Férias Art. 137 CLT quando houver
+    [
+      feriasDobrBase > 0 ? '66.2 Dobra Férias Venc. (Art. 137)' : '',
+      feriasDobrBase,
+      '',
+      0,
+      '',
+      0,
+    ],
     // Linha vazia 2
     ['', 0, '', 0, '', 0],
   ];
@@ -1121,7 +1138,8 @@ function desenharTRCTPagina1(
   }
   curY += 4.0;
 
-  const inss13Valor = rescisao.descontos.inssDecimoTerceiro || rescisao.descontos.outrosDescontos || 0;
+  const inss13Valor = rescisao.descontos.inssDecimoTerceiro ?? rescisao.descontos.outrosDescontos ?? 0;
+  const outrosDedValor = Math.round(((rescisao.descontos.faltasDescontadas || 0) + (rescisao.descontos.outrosDescontosManuais || 0)) * 100) / 100;
 
   const deducoesMatriz: Array<[string, number, string, number, string, number]> = [
     [
@@ -1130,7 +1148,7 @@ function desenharTRCTPagina1(
       '101 Adiantamento Salarial',
       rescisao.descontos.adiantamentoJaPago || 0,
       '102 Adiantamento 13º Salário',
-      0,
+      rescisao.descontos.adiantamento13Pago || 0,
     ],
     [
       '103 Aviso Prévio Indenizado \ndias',
@@ -1145,8 +1163,8 @@ function desenharTRCTPagina1(
       rescisao.descontos.irrfRescisao || 0,
       '114.2 IRRF sobre 13º Salário',
       rescisao.descontos.irrfDecimoTerceiro || 0,
-      '',
-      0,
+      outrosDedValor > 0 ? '115 Faltas / Outros Descontos' : '',
+      outrosDedValor,
     ],
   ];
 

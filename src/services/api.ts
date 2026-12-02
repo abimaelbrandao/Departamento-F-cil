@@ -2032,6 +2032,8 @@ export const api = {
     saldoFGTSComprovado?: number;
     adiantamentoPago?: number;
     empregado?: Empregado;
+    periodosFerias?: any[];
+    opcoes?: any;
   }): Promise<RescisaoSimulada> {
     try {
       return await requestJson<RescisaoSimulada>(
@@ -2057,7 +2059,9 @@ export const api = {
           dados.dataDesligamento,
           dados.tipoAviso as 'TRABALHADO' | 'INDENIZADO' | 'DISPENSADO',
           Number(dados.saldoFGTSComprovado || 0),
-          Number(dados.adiantamentoPago || 0)
+          Number(dados.adiantamentoPago || 0),
+          dados.periodosFerias || [],
+          dados.opcoes || {}
         );
       }
       throw err;

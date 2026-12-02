@@ -1,17 +1,30 @@
 import React, { useState, useEffect } from 'react';
-import { Empregado, Empresa, RescisaoSimulada, MotivoRescisao } from '../types/dp';
+import { Empregado, Empresa, RescisaoSimulada, MotivoRescisao, PeriodoFerias, OpcoesRescisao } from '../types/dp';
 import { api } from '../services/api';
 import { calcularRescisaoCompleta } from '../services/calculosFeriasRescisao';
 import { formatarMoeda, formatarData } from '../utils/formatters';
 import { gerarTRCTeHomologacaoPDF } from '../utils/pdfGenerator';
 import { PDFPreviewModal } from './PDFPreviewModal';
-import { X, Calculator, FileText, CheckCircle2, AlertTriangle, Download, ShieldAlert, RotateCcw } from 'lucide-react';
+import {
+  X,
+  Calculator,
+  FileText,
+  CheckCircle2,
+  AlertTriangle,
+  Download,
+  ShieldAlert,
+  RotateCcw,
+  Umbrella,
+  SlidersHorizontal,
+  Ban,
+} from 'lucide-react';
 
 interface Props {
   isOpen: boolean;
   onClose: () => void;
   empregado: Empregado | null;
   empresa: Empresa;
+  periodosFerias?: PeriodoFerias[];
   onRescisaoConfirmada: () => void;
 }
 
@@ -20,6 +33,7 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
   onClose,
   empregado,
   empresa,
+  periodosFerias = [],
   onRescisaoConfirmada,
 }) => {
   const [motivo, setMotivo] = useState<MotivoRescisao>('SEM_JUSTA_CAUSA_EMPREGADOR');
@@ -27,6 +41,30 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
   const [tipoAviso, setTipoAviso] = useState<'INDENIZADO' | 'TRABALHADO' | 'DISPENSADO'>('INDENIZADO');
   const [saldoFGTSComprovado, setSaldoFGTSComprovado] = useState<number>(0);
   const [adiantamentoJaPago, setAdiantamentoJaPago] = useState<number>(0);
+
+  // Controles de Férias Devidas ao Trabalhador
+  const [diasFeriasVencidasOverride, setDiasFeriasVencidasOverride] = useState<number | null>(null);
+  const [incluirDobraFerias, setIncluirDobraFerias] = useState<boolean>(true);
+  const [incluirFeriasProporcionais, setIncluirFeriasProporcionais] = useState<boolean>(true);
+  const [incluirFeriasAvisoPrevio, setIncluirFeriasAvisoPrevio] = useState<boolean>(true);
+
+  // Controles de Descontos na Rescisão ("descontar ou não valores")
+  const [aplicarDescontos, setAplicarDescontos] = useState<boolean>(true);
+  const [descontarINSS, setDescontarINSS] = useState<boolean>(true);
+  const [descontarIRRF, setDescontarIRRF] = useState<boolean>(true);
+  const [descontarAvisoPrevio, setDescontarAvisoPrevio] = useState<boolean>(true);
+  const [descontarAdiantamento, setDescontarAdiantamento] = useState<boolean>(true);
+  const [descontarAdiantamento13, setDescontarAdiantamento13] = useState<boolean>(false);
+  const [adiantamento13Pago, setAdiantamento13Pago] = useState<number>(0);
+  const [descontarPensao, setDescontarPensao] = useState<boolean>(true);
+  const [descontarFaltas, setDescontarFaltas] = useState<boolean>(false);
+  const [faltasDiasDesconto, setFaltasDiasDesconto] = useState<number>(0);
+  const [descontarOutros, setDescontarOutros] = useState<boolean>(false);
+  const [outrosDescontosValor, setOutrosDescontosValor] = useState<number>(0);
+  const [outrosDescontosDescricao, setOutrosDescontosDescricao] = useState<string>('');
+
+  // Férias carregadas da API caso o prop venha vazio
+  const [feriasCarregadas, setFeriasCarregadas] = useState<PeriodoFerias[]>([]);
 
   // Campos para o Termo de Homologação
   const [ressalvas, setRessalvas] = useState<string>('');
@@ -50,18 +88,91 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
       setConfirmandoDialogo(false);
       setErroSimulacao(null);
       setMotivoCancelamento('');
+      setDiasFeriasVencidasOverride(null);
+      setIncluirDobraFerias(true);
+      setIncluirFeriasProporcionais(true);
+      setIncluirFeriasAvisoPrevio(true);
+      setAplicarDescontos(true);
+      setDescontarINSS(true);
+      setDescontarIRRF(true);
+      setDescontarAvisoPrevio(true);
+      setDescontarAdiantamento(true);
+      setDescontarAdiantamento13(false);
+      setAdiantamento13Pago(0);
+      setDescontarPensao(true);
+      setDescontarFaltas(false);
+      setFaltasDiasDesconto(0);
+      setDescontarOutros(false);
+      setOutrosDescontosValor(0);
+      setOutrosDescontosDescricao('');
+
       if (empregado.dataDesligamento) {
         setDataDesligamento(empregado.dataDesligamento);
       }
       setIsMinuta(empregado.status !== 'desligado');
+
+      if ((!periodosFerias || periodosFerias.length === 0) && empresa?.id) {
+        api.getFerias(empresa.id).then(list => {
+          if (Array.isArray(list)) setFeriasCarregadas(list);
+        }).catch(() => {});
+      }
     }
-  }, [isOpen, empregado?.id]);
+  }, [isOpen, empregado?.id, empresa?.id]);
+
+  const feriasEfetivas = (periodosFerias && periodosFerias.length > 0 ? periodosFerias : feriasCarregadas)
+    .filter(f => f.empregadoId === empregado?.id);
+
+  const opcoesAtuais: OpcoesRescisao = {
+    diasFeriasVencidasOverride,
+    incluirDobraFerias,
+    incluirFeriasProporcionais,
+    incluirFeriasAvisoPrevio,
+    aplicarDescontos,
+    descontarINSS,
+    descontarIRRF,
+    descontarAvisoPrevio,
+    descontarAdiantamento,
+    descontarAdiantamento13,
+    adiantamento13Pago,
+    descontarPensao,
+    descontarFaltas,
+    faltasDiasDesconto,
+    descontarOutros,
+    outrosDescontosValor,
+    outrosDescontosDescricao,
+  };
 
   useEffect(() => {
     if (isOpen && empregado) {
       executarSimulacao();
     }
-  }, [isOpen, empregado?.id, motivo, dataDesligamento, tipoAviso, saldoFGTSComprovado, adiantamentoJaPago]);
+  }, [
+    isOpen,
+    empregado?.id,
+    motivo,
+    dataDesligamento,
+    tipoAviso,
+    saldoFGTSComprovado,
+    adiantamentoJaPago,
+    diasFeriasVencidasOverride,
+    incluirDobraFerias,
+    incluirFeriasProporcionais,
+    incluirFeriasAvisoPrevio,
+    aplicarDescontos,
+    descontarINSS,
+    descontarIRRF,
+    descontarAvisoPrevio,
+    descontarAdiantamento,
+    descontarAdiantamento13,
+    adiantamento13Pago,
+    descontarPensao,
+    descontarFaltas,
+    faltasDiasDesconto,
+    descontarOutros,
+    outrosDescontosValor,
+    outrosDescontosDescricao,
+    feriasEfetivas.length,
+  ]);
 
   if (!isOpen || !empregado) return null;
 
@@ -77,6 +188,8 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
         saldoFGTSComprovado,
         adiantamentoPago: adiantamentoJaPago,
         empregado,
+        periodosFerias: feriasEfetivas,
+        opcoes: opcoesAtuais,
       });
       setSimulacao(res);
     } catch (err: any) {
@@ -89,7 +202,9 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
           dataDesligamento,
           tipoAviso,
           Number(saldoFGTSComprovado || 0),
-          Number(adiantamentoJaPago || 0)
+          Number(adiantamentoJaPago || 0),
+          feriasEfetivas,
+          opcoesAtuais
         );
         setSimulacao(localSim);
       } catch (calcErr: any) {
@@ -109,7 +224,9 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
         dataDesligamento,
         tipoAviso,
         Number(saldoFGTSComprovado || 0),
-        Number(adiantamentoJaPago || 0)
+        Number(adiantamentoJaPago || 0),
+        feriasEfetivas,
+        opcoesAtuais
       );
     return {
       ...base,
@@ -184,9 +301,27 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
     }
   };
 
+  const totalFeriasExibicao = simulacao
+    ? (simulacao.totalFeriasDevidas ??
+        Math.round(
+          ((simulacao.feriasVencidasComTerco || 0) +
+            (simulacao.feriasDobradasComTerco || 0) +
+            (simulacao.feriasProporcionaisComTerco || 0) +
+            (simulacao.feriasAvisoPrevioComTerco || 0)) *
+            100
+        ) / 100)
+    : 0;
+
+  const diasFeriasVencidasDetectados =
+    simulacao?.detalhamentoFerias?.periodosVencidos?.reduce((acc, p) => acc + p.diasDevidos, 0) ?? 0;
+
+  const limiteArt477Par5 = simulacao?.remuneracaoMesAnterior || empregado.salarioBase || 0;
+  const descontosExcedemRemuneracao =
+    aplicarDescontos && simulacao ? simulacao.totalDescontos > limiteArt477Par5 && limiteArt477Par5 > 0 : false;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs">
-      <div className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] transition-colors">
+      <div className="relative w-full max-w-5xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] transition-colors">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90">
           <div className="flex items-center gap-3">
@@ -198,10 +333,10 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                 <span className="text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400 bg-rose-100/60 dark:bg-rose-950/60 px-2 py-0.5 rounded">
                   Simulador de Desligamento
                 </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Prévia de TRCT & FGTS</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Prévia de TRCT, Férias &amp; FGTS</span>
               </div>
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5">
-                {empregado.nomeCompleto} (Matrícula {empregado.matricula})
+                {empregado.nomeCompleto} (Matrícula {empregado.matricula}) · Admissão {formatarData(empregado.dataAdmissao)}
               </h2>
             </div>
           </div>
@@ -214,7 +349,7 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
         </div>
 
         {/* Content */}
-        <div className="p-6 overflow-y-auto space-y-6">
+        <div className="p-6 overflow-y-auto space-y-5">
           {/* Parâmetros da Simulação */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
             <div>
@@ -257,7 +392,7 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Saldo FGTS Comprovado no Extrato (R$)
               </label>
               <input
@@ -266,13 +401,13 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                 placeholder="0.00 (Deixe 0 para estimar)"
                 value={saldoFGTSComprovado || ''}
                 onChange={e => setSaldoFGTSComprovado(Number(e.target.value))}
-                className="w-full text-xs border border-slate-300 rounded-lg p-2 bg-white"
+                className="w-full text-xs border border-slate-300 dark:border-slate-600 rounded-lg p-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
               />
-              <span className="text-[10px] text-slate-500">Base para cálculo da multa rescisória (40% ou 20%)</span>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400">Base para cálculo da multa rescisória (40% ou 20%)</span>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Adiantamento Já Pago no Mês (R$)
               </label>
               <input
@@ -281,9 +416,9 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                 placeholder="0.00"
                 value={adiantamentoJaPago || ''}
                 onChange={e => setAdiantamentoJaPago(Number(e.target.value))}
-                className="w-full text-xs border border-slate-300 rounded-lg p-2 bg-white"
+                className="w-full text-xs border border-slate-300 dark:border-slate-600 rounded-lg p-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
               />
-              <span className="text-[10px] text-slate-500">Deduz na rescisão para evitar pagamento em duplicidade</span>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400">Deduz na rescisão (quando descontos habilitados)</span>
             </div>
 
             <div className="flex flex-col justify-end">
@@ -297,7 +432,7 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
           {carregando && !simulacao && (
             <div className="p-4 bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-xl text-xs font-semibold text-blue-800 dark:text-blue-300 flex items-center gap-2">
               <Calculator className="w-4 h-4 animate-pulse" />
-              <span>Calculando verbas rescisórias, 13º proporcional, férias e multa do FGTS...</span>
+              <span>Calculando verbas rescisórias, férias devidas, 13º proporcional e multa do FGTS...</span>
             </div>
           )}
 
@@ -317,39 +452,467 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Resultado das Verbas Calculadas */}
           {simulacao && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {/* CARDS RESUMO */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl">
-                  <span className="text-[11px] font-bold text-emerald-800 uppercase">Total Bruto Rescisório</span>
-                  <div className="text-xl font-black text-emerald-700 mt-1">
+                <div className="p-3.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-xl">
+                  <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 uppercase">Total Bruto Rescisório</span>
+                  <div className="text-xl font-black text-emerald-700 dark:text-emerald-400 mt-1">
                     {formatarMoeda(simulacao.totalBruto)}
                   </div>
-                  <span className="text-[10px] text-emerald-600">Soma de todas as verbas rescisórias</span>
+                  <span className="text-[10px] text-emerald-700/80 dark:text-emerald-400/80">
+                    Inclui {formatarMoeda(totalFeriasExibicao)} de férias devidas (+1/3)
+                  </span>
                 </div>
 
-                <div className="p-3.5 bg-rose-50/70 border border-rose-200 rounded-xl">
-                  <span className="text-[11px] font-bold text-rose-800 uppercase">Total de Descontos</span>
-                  <div className="text-xl font-black text-rose-700 mt-1">
+                <div className="p-3.5 bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 rounded-xl">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-rose-800 dark:text-rose-300 uppercase">Total de Descontos</span>
+                    {!aplicarDescontos && (
+                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        Isento / Desativado
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xl font-black text-rose-700 dark:text-rose-400 mt-1">
                     {formatarMoeda(simulacao.totalDescontos)}
                   </div>
-                  <span className="text-[10px] text-rose-600">INSS saldo + adiantamento já pago</span>
+                  <span className="text-[10px] text-rose-700/80 dark:text-rose-400/80">
+                    {aplicarDescontos
+                      ? 'INSS, IRRF, aviso, adiantamentos e deduções marcadas'
+                      : 'Opção "Não descontar valores" ativa (sem deduções)'}
+                  </span>
                 </div>
 
-                <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-xl">
-                  <span className="text-[11px] font-bold text-blue-800 uppercase">Líquido a Pagar ao Trabalhador</span>
-                  <div className="text-xl font-black text-blue-700 mt-1">
+                <div className="p-3.5 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-xl">
+                  <span className="text-[11px] font-bold text-blue-800 dark:text-blue-300 uppercase">Líquido a Pagar ao Trabalhador</span>
+                  <div className="text-xl font-black text-blue-700 dark:text-blue-400 mt-1">
                     {formatarMoeda(simulacao.liquidoRescisao)}
                   </div>
-                  <span className="text-[10px] text-blue-600">Valor líquido no TRCT</span>
+                  <span className="text-[10px] text-blue-700/80 dark:text-blue-400/80">Valor líquido garantido no TRCT</span>
                 </div>
               </div>
 
-              {/* Tabela de Verbas Rescisórias */}
-              <div className="border border-slate-200 rounded-xl overflow-hidden">
+              {/* BLOCO DEDICADO: FÉRIAS DEVIDAS AO TRABALHADOR */}
+              <div className="p-4 bg-cyan-50/60 dark:bg-cyan-950/25 border border-cyan-200 dark:border-cyan-900/80 rounded-xl space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-cyan-100 dark:bg-cyan-900/60 text-cyan-800 dark:text-cyan-300 rounded-lg">
+                      <Umbrella className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-extrabold uppercase tracking-wider text-cyan-950 dark:text-cyan-200">
+                        Férias Devidas ao Trabalhador na Rescisão (Art. 146 &amp; 137 CLT)
+                      </h3>
+                      <p className="text-[11px] text-cyan-800/80 dark:text-cyan-300/80">
+                        Apuração automática de férias vencidas, dobra legal, proporcionais, reflexo do aviso prévio e +1/3 constitucional (isentas de INSS/IRRF).
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-left sm:text-right shrink-0 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-cyan-200 dark:border-cyan-800">
+                    <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 block">Total Férias Devidas (+1/3)</span>
+                    <span className="text-sm font-black text-cyan-800 dark:text-cyan-300 font-mono">
+                      {formatarMoeda(totalFeriasExibicao)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 4 Cards das Parcelas de Férias */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-cyan-200/80 dark:border-cyan-900/60">
+                    <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase block">
+                      Férias Vencidas + 1/3
+                    </span>
+                    <span className="text-sm font-extrabold text-slate-900 dark:text-slate-100 font-mono block mt-0.5">
+                      {formatarMoeda(simulacao.feriasVencidasComTerco || 0)}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {simulacao.diasFeriasVencidas || 0} dias (Base {formatarMoeda(simulacao.feriasVencidasBase || 0)} + 1/3)
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-cyan-200/80 dark:border-cyan-900/60">
+                    <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase block">
+                      Dobra Férias (Art. 137)
+                    </span>
+                    <span className="text-sm font-extrabold text-amber-700 dark:text-amber-400 font-mono block mt-0.5">
+                      {formatarMoeda(simulacao.feriasDobradasComTerco || 0)}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {simulacao.diasFeriasVencidasDobradas || 0} dias com concessivo vencido
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-cyan-200/80 dark:border-cyan-900/60">
+                    <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase block">
+                      Férias Proporcionais + 1/3
+                    </span>
+                    <span className="text-sm font-extrabold text-slate-900 dark:text-slate-100 font-mono block mt-0.5">
+                      {formatarMoeda(simulacao.feriasProporcionaisComTerco || 0)}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {simulacao.avosFerias ?? 0}/12 avos ({formatarMoeda(simulacao.feriasProporcionaisBase || 0)} + 1/3)
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-cyan-200/80 dark:border-cyan-900/60">
+                    <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase block">
+                      Férias s/ Aviso Prévio + 1/3
+                    </span>
+                    <span className="text-sm font-extrabold text-slate-900 dark:text-slate-100 font-mono block mt-0.5">
+                      {formatarMoeda(simulacao.feriasAvisoPrevioComTerco || 0)}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {simulacao.avosFeriasAvisoPrevio ?? 0}/12 avos (Art. 487 §1º / OJ 82)
+                    </span>
+                  </div>
+                </div>
+
+                {/* Períodos Aquisitivos Detectados e Ajustes de Garantia */}
+                <div className="bg-white/90 dark:bg-slate-900/80 p-3 rounded-lg border border-cyan-200/70 dark:border-cyan-900/60 space-y-2.5 text-xs">
+                  {simulacao.detalhamentoFerias?.periodosVencidos && simulacao.detalhamentoFerias.periodosVencidos.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
+                        Períodos Aquisitivos Vencidos Identificados:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {simulacao.detalhamentoFerias.periodosVencidos.map((pv, i) => (
+                          <span
+                            key={i}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border ${
+                              pv.emDobro
+                                ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-300'
+                                : 'bg-cyan-50 dark:bg-cyan-950/50 border-cyan-200 dark:border-cyan-800 text-cyan-900 dark:text-cyan-300'
+                            }`}
+                          >
+                            {formatarData(pv.inicio)} a {formatarData(pv.fim)} · {pv.diasDevidos}d
+                            {pv.emDobro ? ' (Concessivo vencido - Dobra Art. 137)' : ' (Simples)'}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {simulacao.detalhamentoFerias?.observacao && (
+                    <div className="p-2 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                      <span>{simulacao.detalhamentoFerias.observacao}</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                        Dias de Férias Vencidas:
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={360}
+                        value={diasFeriasVencidasOverride !== null ? diasFeriasVencidasOverride : (simulacao.diasFeriasVencidas ?? 0)}
+                        onChange={e => setDiasFeriasVencidasOverride(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-20 text-xs font-mono font-bold border border-slate-300 dark:border-slate-600 rounded-lg px-2 py-1 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDiasFeriasVencidasOverride(
+                            (diasFeriasVencidasOverride !== null ? diasFeriasVencidasOverride : (simulacao.diasFeriasVencidas ?? 0)) + 30
+                          )
+                        }
+                        className="px-2 py-1 bg-cyan-100 dark:bg-cyan-900/50 hover:bg-cyan-200 dark:hover:bg-cyan-900 text-cyan-800 dark:text-cyan-200 rounded text-[11px] font-bold"
+                      >
+                        +30d
+                      </button>
+                      {diasFeriasVencidasOverride !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setDiasFeriasVencidasOverride(null)}
+                          className="px-2 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 rounded text-[11px] font-semibold"
+                        >
+                          Automático ({diasFeriasVencidasDetectados}d)
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={incluirDobraFerias}
+                          onChange={e => setIncluirDobraFerias(e.target.checked)}
+                          className="rounded text-cyan-600"
+                        />
+                        <span>Dobra Art. 137 CLT</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' && incluirFeriasProporcionais}
+                          disabled={motivo === 'COM_JUSTA_CAUSA_EMPREGADOR'}
+                          onChange={e => setIncluirFeriasProporcionais(e.target.checked)}
+                          className="rounded text-cyan-600"
+                        />
+                        <span>Proporcionais ({simulacao.avosFerias ?? 0}/12)</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' && incluirFeriasAvisoPrevio}
+                          disabled={motivo === 'COM_JUSTA_CAUSA_EMPREGADOR'}
+                          onChange={e => setIncluirFeriasAvisoPrevio(e.target.checked)}
+                          className="rounded text-cyan-600"
+                        />
+                        <span>Reflexo s/ Aviso Prévio</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* BLOCO DEDICADO: OPÇÃO DE DESCONTAR OU NÃO VALORES NA RESCISÃO */}
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 rounded-lg">
+                      <SlidersHorizontal className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+                        Controle de Descontos na Rescisão
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Escolha se deseja aplicar os descontos na rescisão ou pagar o valor integral sem deduções.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Botão Seletor: Descontar vs Não Descontar */}
+                  <div className="inline-flex rounded-xl p-1 bg-slate-200/80 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 self-start sm:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => setAplicarDescontos(true)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                        aplicarDescontos
+                          ? 'bg-white dark:bg-slate-800 text-rose-700 dark:text-rose-400 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      Descontar Valores
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAplicarDescontos(false)}
+                      className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                        !aplicarDescontos
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      Não Descontar Valores
+                    </button>
+                  </div>
+                </div>
+
+                {!aplicarDescontos ? (
+                  <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg text-xs text-emerald-900 dark:text-emerald-200 font-medium">
+                    Modo <strong>Sem Descontos na Rescisão</strong> ativado: todos os descontos estão zerados e o trabalhador receberá o total bruto integral ({formatarMoeda(simulacao.totalBruto)}).
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                    <label className="flex items-center justify-between p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+                      <span className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={descontarINSS}
+                          onChange={e => setDescontarINSS(e.target.checked)}
+                          className="rounded text-rose-600"
+                        />
+                        Descontar INSS (Saldo e 13º)
+                      </span>
+                      <span className="font-mono font-semibold text-rose-700 dark:text-rose-400">
+                        {formatarMoeda((simulacao.descontos.inssSaldoSalario || 0) + (simulacao.descontos.inssDecimoTerceiro || 0))}
+                      </span>
+                    </label>
+
+                    <label className="flex items-center justify-between p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+                      <span className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={descontarIRRF}
+                          onChange={e => setDescontarIRRF(e.target.checked)}
+                          className="rounded text-rose-600"
+                        />
+                        Descontar IRRF (Saldo e 13º)
+                      </span>
+                      <span className="font-mono font-semibold text-rose-700 dark:text-rose-400">
+                        {formatarMoeda((simulacao.descontos.irrfRescisao || 0) + (simulacao.descontos.irrfDecimoTerceiro || 0))}
+                      </span>
+                    </label>
+
+                    <label className="flex items-center justify-between p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+                      <span className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={descontarAdiantamento}
+                          onChange={e => setDescontarAdiantamento(e.target.checked)}
+                          className="rounded text-rose-600"
+                        />
+                        Descontar Adiant. Salarial
+                      </span>
+                      <span className="font-mono font-semibold text-rose-700 dark:text-rose-400">
+                        {formatarMoeda(simulacao.descontos.adiantamentoJaPago || 0)}
+                      </span>
+                    </label>
+
+                    {motivo === 'PEDIDO_DEMISSAO_EMPREGADO' && tipoAviso === 'INDENIZADO' && (
+                      <label className="flex items-center justify-between p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+                        <span className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={descontarAvisoPrevio}
+                            onChange={e => setDescontarAvisoPrevio(e.target.checked)}
+                            className="rounded text-rose-600"
+                          />
+                          Descontar Aviso Não Cumprido
+                        </span>
+                        <span className="font-mono font-semibold text-rose-700 dark:text-rose-400">
+                          {formatarMoeda(simulacao.descontos.avisoPrevioDescontado || 0)}
+                        </span>
+                      </label>
+                    )}
+
+                    <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 space-y-1.5">
+                      <label className="flex items-center justify-between cursor-pointer">
+                        <span className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={descontarFaltas}
+                            onChange={e => setDescontarFaltas(e.target.checked)}
+                            className="rounded text-rose-600"
+                          />
+                          Descontar Faltas no Mês
+                        </span>
+                        <span className="font-mono font-semibold text-rose-700 dark:text-rose-400">
+                          {formatarMoeda(simulacao.descontos.faltasDescontadas || 0)}
+                        </span>
+                      </label>
+                      {descontarFaltas && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-slate-500">Dias de falta:</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={31}
+                            value={faltasDiasDesconto || ''}
+                            onChange={e => setFaltasDiasDesconto(Math.max(0, Number(e.target.value) || 0))}
+                            placeholder="0"
+                            className="w-20 text-xs font-mono border border-slate-300 dark:border-slate-600 rounded px-2 py-1 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 space-y-1.5">
+                      <label className="flex items-center justify-between cursor-pointer">
+                        <span className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={descontarAdiantamento13}
+                            onChange={e => setDescontarAdiantamento13(e.target.checked)}
+                            className="rounded text-rose-600"
+                          />
+                          Descontar Adiant. 13º Pago
+                        </span>
+                        <span className="font-mono font-semibold text-rose-700 dark:text-rose-400">
+                          {formatarMoeda(simulacao.descontos.adiantamento13Pago || 0)}
+                        </span>
+                      </label>
+                      {descontarAdiantamento13 && (
+                        <input
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          value={adiantamento13Pago || ''}
+                          onChange={e => setAdiantamento13Pago(Math.max(0, Number(e.target.value) || 0))}
+                          placeholder="Valor já adiantado de 13º (R$)"
+                          className="w-full text-xs font-mono border border-slate-300 dark:border-slate-600 rounded px-2 py-1 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                        />
+                      )}
+                    </div>
+
+                    <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 space-y-1.5 sm:col-span-2 lg:col-span-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={descontarOutros}
+                            onChange={e => setDescontarOutros(e.target.checked)}
+                            className="rounded text-rose-600"
+                          />
+                          Outros Descontos Rescisórios (Vales, Empréstimo Consignado, Danos Art. 462 CLT)
+                        </label>
+                        <span className="font-mono font-semibold text-rose-700 dark:text-rose-400">
+                          {formatarMoeda(simulacao.descontos.outrosDescontosManuais || 0)}
+                        </span>
+                      </div>
+                      {descontarOutros && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={outrosDescontosDescricao}
+                            onChange={e => setOutrosDescontosDescricao(e.target.value)}
+                            placeholder="Descrição do desconto (ex: Vale / Empréstimo)"
+                            className="sm:col-span-2 text-xs border border-slate-300 dark:border-slate-600 rounded px-2.5 py-1.5 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                          />
+                          <input
+                            type="number"
+                            step="0.01"
+                            min={0}
+                            value={outrosDescontosValor || ''}
+                            onChange={e => setOutrosDescontosValor(Math.max(0, Number(e.target.value) || 0))}
+                            placeholder="Valor (R$)"
+                            className="text-xs font-mono border border-slate-300 dark:border-slate-600 rounded px-2.5 py-1.5 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {Number(empregado.pensaoAlimenticiaPercentualTRCT || empregado.pensaoAlimenticiaPercentual || 0) > 0 && (
+                      <label className="flex items-center justify-between p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+                        <span className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={descontarPensao}
+                            onChange={e => setDescontarPensao(e.target.checked)}
+                            className="rounded text-rose-600"
+                          />
+                          Descontar Pensão Alimentícia
+                        </span>
+                        <span className="font-mono font-semibold text-rose-700 dark:text-rose-400">
+                          {formatarMoeda(simulacao.descontos.pensaoAlimenticia || 0)}
+                        </span>
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                {descontosExcedemRemuneracao && (
+                  <div className="p-2.5 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 rounded-lg text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      <strong>Atenção (Art. 477 § 5º da CLT):</strong> O total de descontos ({formatarMoeda(simulacao.totalDescontos)}) ultrapassa 1 mês de remuneração ({formatarMoeda(limiteArt477Par5)}). Recomenda-se revisar os descontos opcionais.
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Tabela Completa de Verbas Rescisórias */}
+              <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
+                  <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold">
                     <tr>
                       <th className="py-2 px-3">Parcela Rescisória</th>
                       <th className="py-2 px-3">Referência / Regra</th>
@@ -358,29 +921,29 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                       <th className="py-2 px-3 text-right">Descontos (-)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
                     <tr>
                       <td className="py-2 px-3 font-medium">Saldo de Salário</td>
                       <td className="py-2 px-3 font-mono">{simulacao.saldoSalarioDias} dias trabalhados</td>
-                      <td className="py-2 px-3 text-slate-500">Art. 4º da CLT</td>
-                      <td className="py-2 px-3 text-right font-semibold text-emerald-700">{formatarMoeda(simulacao.valorSaldoSalario)}</td>
+                      <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 4º da CLT</td>
+                      <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.valorSaldoSalario)}</td>
                       <td className="py-2 px-3 text-right">-</td>
                     </tr>
                     {simulacao.valorAvisoPrevio > 0 && (
                       <tr>
                         <td className="py-2 px-3 font-medium">Aviso Prévio Indenizado</td>
                         <td className="py-2 px-3 font-mono">{simulacao.diasAvisoIndenizado} dias (30d + 3d/ano)</td>
-                        <td className="py-2 px-3 text-slate-500">Lei Federal nº 12.506/2011</td>
-                        <td className="py-2 px-3 text-right font-semibold text-emerald-700">{formatarMoeda(simulacao.valorAvisoPrevio)}</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Lei Federal nº 12.506/2011</td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.valorAvisoPrevio)}</td>
                         <td className="py-2 px-3 text-right">-</td>
                       </tr>
                     )}
                     {simulacao.decimoTerceiroProporcional > 0 && (
                       <tr>
                         <td className="py-2 px-3 font-medium">13º Salário Proporcional</td>
-                        <td className="py-2 px-3 font-mono">Meses trabalhados no ano corrente</td>
-                        <td className="py-2 px-3 text-slate-500">Lei nº 4.090/1962</td>
-                        <td className="py-2 px-3 text-right font-semibold text-emerald-700">{formatarMoeda(simulacao.decimoTerceiroProporcional)}</td>
+                        <td className="py-2 px-3 font-mono">{simulacao.avosDecimoTerceiro ?? 0}/12 avos</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Lei nº 4.090/1962</td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.decimoTerceiroProporcional)}</td>
                         <td className="py-2 px-3 text-right">-</td>
                       </tr>
                     )}
@@ -388,44 +951,137 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                       <tr>
                         <td className="py-2 px-3 font-medium">13º Salário sobre Aviso Prévio</td>
                         <td className="py-2 px-3 font-mono">Projeção do aviso indenizado</td>
-                        <td className="py-2 px-3 text-slate-500">Art. 487 § 1º CLT</td>
-                        <td className="py-2 px-3 text-right font-semibold text-emerald-700">{formatarMoeda(simulacao.decimoTerceiroIndenizado)}</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 487 § 1º CLT</td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.decimoTerceiroIndenizado)}</td>
                         <td className="py-2 px-3 text-right">-</td>
                       </tr>
                     )}
-                    {simulacao.feriasProporcionaisComTerco > 0 && (
-                      <tr>
-                        <td className="py-2 px-3 font-medium">Férias Proporcionais + 1/3 Constitucional</td>
-                        <td className="py-2 px-3 font-mono">Período aquisitivo em curso</td>
-                        <td className="py-2 px-3 text-slate-500">Art. 146 CLT e Art. 7º, XVII CF/88</td>
-                        <td className="py-2 px-3 text-right font-semibold text-emerald-700">{formatarMoeda(simulacao.feriasProporcionaisComTerco)}</td>
-                        <td className="py-2 px-3 text-right">-</td>
-                      </tr>
-                    )}
-                    {simulacao.feriasVencidasComTerco > 0 && (
-                      <tr>
+                    {(simulacao.feriasVencidasComTerco || 0) > 0 && (
+                      <tr className="bg-cyan-50/40 dark:bg-cyan-950/20">
                         <td className="py-2 px-3 font-medium">Férias Vencidas + 1/3 Constitucional</td>
-                        <td className="py-2 px-3 font-mono">Período aquisitivo completo</td>
-                        <td className="py-2 px-3 text-slate-500">Súmula 171 do TST</td>
-                        <td className="py-2 px-3 text-right font-semibold text-emerald-700">{formatarMoeda(simulacao.feriasVencidasComTerco)}</td>
+                        <td className="py-2 px-3 font-mono">{simulacao.diasFeriasVencidas || 0} dias vencidos</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 146 CLT / Súmula 171 TST</td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.feriasVencidasComTerco)}</td>
                         <td className="py-2 px-3 text-right">-</td>
                       </tr>
                     )}
-                    {/* Descontos */}
-                    <tr>
-                      <td className="py-2 px-3 font-medium">INSS sobre Saldo de Salário</td>
-                      <td className="py-2 px-3 font-mono">Tabela Progressiva</td>
-                      <td className="py-2 px-3 text-slate-500">Emenda Constitucional 103/2019</td>
-                      <td className="py-2 px-3 text-right">-</td>
-                      <td className="py-2 px-3 text-right font-semibold text-rose-700">{formatarMoeda(simulacao.descontos.inssSaldoSalario)}</td>
-                    </tr>
+                    {(simulacao.feriasDobradasComTerco || 0) > 0 && (
+                      <tr className="bg-amber-50/50 dark:bg-amber-950/20">
+                        <td className="py-2 px-3 font-medium">Dobra de Férias Vencidas + 1/3</td>
+                        <td className="py-2 px-3 font-mono">{simulacao.diasFeriasVencidasDobradas || 0} dias (concessivo vencido)</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 137 da CLT</td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.feriasDobradasComTerco || 0)}</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                      </tr>
+                    )}
+                    {(simulacao.feriasProporcionaisComTerco || 0) > 0 && (
+                      <tr className="bg-cyan-50/40 dark:bg-cyan-950/20">
+                        <td className="py-2 px-3 font-medium">Férias Proporcionais + 1/3 Constitucional</td>
+                        <td className="py-2 px-3 font-mono">{simulacao.avosFerias ?? 0}/12 avos</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 146 CLT e Art. 7º, XVII CF/88</td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.feriasProporcionaisComTerco)}</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                      </tr>
+                    )}
+                    {(simulacao.feriasAvisoPrevioComTerco || 0) > 0 && (
+                      <tr className="bg-cyan-50/40 dark:bg-cyan-950/20">
+                        <td className="py-2 px-3 font-medium">Férias sobre Aviso Prévio Indenizado + 1/3</td>
+                        <td className="py-2 px-3 font-mono">{simulacao.avosFeriasAvisoPrevio ?? 0}/12 avos</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 487 § 1º CLT / OJ 82 TST</td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.feriasAvisoPrevioComTerco || 0)}</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                      </tr>
+                    )}
+
+                    {/* Descontos detalhados */}
+                    {simulacao.descontos.inssSaldoSalario > 0 && (
+                      <tr>
+                        <td className="py-2 px-3 font-medium">INSS sobre Saldo de Salário</td>
+                        <td className="py-2 px-3 font-mono">Tabela Progressiva 2026</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">EC 103/2019</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                        <td className="py-2 px-3 text-right font-semibold text-rose-700 dark:text-rose-400">{formatarMoeda(simulacao.descontos.inssSaldoSalario)}</td>
+                      </tr>
+                    )}
+                    {simulacao.descontos.irrfRescisao > 0 && (
+                      <tr>
+                        <td className="py-2 px-3 font-medium">IRRF sobre Saldo de Salário</td>
+                        <td className="py-2 px-3 font-mono">Tabela Progressiva / Lei 15.270</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 620 RIR</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                        <td className="py-2 px-3 text-right font-semibold text-rose-700 dark:text-rose-400">{formatarMoeda(simulacao.descontos.irrfRescisao)}</td>
+                      </tr>
+                    )}
+                    {(simulacao.descontos.inssDecimoTerceiro || 0) > 0 && (
+                      <tr>
+                        <td className="py-2 px-3 font-medium">INSS sobre 13º Salário Rescisório</td>
+                        <td className="py-2 px-3 font-mono">Tributação exclusiva 13º</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Decreto 3.048/99</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                        <td className="py-2 px-3 text-right font-semibold text-rose-700 dark:text-rose-400">{formatarMoeda(simulacao.descontos.inssDecimoTerceiro || 0)}</td>
+                      </tr>
+                    )}
+                    {(simulacao.descontos.irrfDecimoTerceiro || 0) > 0 && (
+                      <tr>
+                        <td className="py-2 px-3 font-medium">IRRF sobre 13º Salário Rescisório</td>
+                        <td className="py-2 px-3 font-mono">Tributação exclusiva 13º</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Lei 15.270/2025</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                        <td className="py-2 px-3 text-right font-semibold text-rose-700 dark:text-rose-400">{formatarMoeda(simulacao.descontos.irrfDecimoTerceiro || 0)}</td>
+                      </tr>
+                    )}
+                    {(simulacao.descontos.avisoPrevioDescontado || 0) > 0 && (
+                      <tr className="bg-amber-50/40 dark:bg-amber-950/20">
+                        <td className="py-2 px-3 font-medium">Aviso Prévio Não Cumprido (Pedido de Demissão)</td>
+                        <td className="py-2 px-3 font-mono">30 dias</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 487 § 2º CLT</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                        <td className="py-2 px-3 text-right font-semibold text-rose-700 dark:text-rose-400">{formatarMoeda(simulacao.descontos.avisoPrevioDescontado || 0)}</td>
+                      </tr>
+                    )}
                     {simulacao.descontos.adiantamentoJaPago > 0 && (
-                      <tr className="bg-amber-50/40">
+                      <tr className="bg-amber-50/40 dark:bg-amber-950/20">
                         <td className="py-2 px-3 font-medium">Adiantamento Salarial já creditado no mês</td>
                         <td className="py-2 px-3 font-mono">Conciliação folha</td>
-                        <td className="py-2 px-3 text-slate-500">Dedução para evitar pagamento duplo</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 462 CLT</td>
                         <td className="py-2 px-3 text-right">-</td>
-                        <td className="py-2 px-3 text-right font-semibold text-rose-700">{formatarMoeda(simulacao.descontos.adiantamentoJaPago)}</td>
+                        <td className="py-2 px-3 text-right font-semibold text-rose-700 dark:text-rose-400">{formatarMoeda(simulacao.descontos.adiantamentoJaPago)}</td>
+                      </tr>
+                    )}
+                    {(simulacao.descontos.adiantamento13Pago || 0) > 0 && (
+                      <tr className="bg-amber-50/40 dark:bg-amber-950/20">
+                        <td className="py-2 px-3 font-medium">Adiantamento de 13º Salário já pago</td>
+                        <td className="py-2 px-3 font-mono">Compensação 13º</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Lei 4.749/65</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                        <td className="py-2 px-3 text-right font-semibold text-rose-700 dark:text-rose-400">{formatarMoeda(simulacao.descontos.adiantamento13Pago || 0)}</td>
+                      </tr>
+                    )}
+                    {(simulacao.descontos.pensaoAlimenticia || 0) > 0 && (
+                      <tr>
+                        <td className="py-2 px-3 font-medium">Pensão Alimentícia sobre TRCT</td>
+                        <td className="py-2 px-3 font-mono">Ordem judicial</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Ofício Judicial</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                        <td className="py-2 px-3 text-right font-semibold text-rose-700 dark:text-rose-400">{formatarMoeda(simulacao.descontos.pensaoAlimenticia || 0)}</td>
+                      </tr>
+                    )}
+                    {(simulacao.descontos.faltasDescontadas || 0) > 0 && (
+                      <tr>
+                        <td className="py-2 px-3 font-medium">Faltas Injustificadas no Mês</td>
+                        <td className="py-2 px-3 font-mono">{faltasDiasDesconto} dia(s)</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 462 CLT</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                        <td className="py-2 px-3 text-right font-semibold text-rose-700 dark:text-rose-400">{formatarMoeda(simulacao.descontos.faltasDescontadas || 0)}</td>
+                      </tr>
+                    )}
+                    {(simulacao.descontos.outrosDescontosManuais || 0) > 0 && (
+                      <tr>
+                        <td className="py-2 px-3 font-medium">{simulacao.descontos.outrosDescontosDescricao || 'Outros Descontos Rescisórios'}</td>
+                        <td className="py-2 px-3 font-mono">Lançamento opcional</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Art. 462 / Art. 477 §5º CLT</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                        <td className="py-2 px-3 text-right font-semibold text-rose-700 dark:text-rose-400">{formatarMoeda(simulacao.descontos.outrosDescontosManuais || 0)}</td>
                       </tr>
                     )}
                   </tbody>
@@ -433,54 +1089,54 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
               </div>
 
               {/* Demonstrativo do FGTS por Competência e Multa */}
-              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
-                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                      Demonstrativo do FGTS & Multa Rescisória (Guia GRRF / FGTS Digital)
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
+                      Demonstrativo do FGTS &amp; Multa Rescisória (Guia GRRF / FGTS Digital)
                     </span>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                       Conferência de depósitos obrigatórios por competência
                     </p>
                   </div>
                   <div className="text-right">
-                    <span className="text-xs text-slate-500">Multa Rescisória:</span>
-                    <div className="text-base font-bold text-rose-700">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Multa Rescisória:</span>
+                    <div className="text-base font-bold text-rose-700 dark:text-rose-400">
                       {formatarMoeda(simulacao.multaFGTS)}
                     </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200/80">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-700">
                   {simulacao.demonstrativoFGTS.competenciasCalculadas.slice(0, 8).map((comp, idx) => (
-                    <div key={idx} className="p-2 bg-white rounded-lg border border-slate-200 text-[11px]">
+                    <div key={idx} className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px]">
                       <div className="flex items-center justify-between font-mono">
-                        <span className="font-semibold text-slate-700">{comp.competencia}</span>
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">{comp.competencia}</span>
                         {comp.depositado ? (
-                          <span className="text-emerald-700 font-bold text-[10px]">Comprovado</span>
+                          <span className="text-emerald-700 dark:text-emerald-400 font-bold text-[10px]">Comprovado</span>
                         ) : (
-                          <span className="text-amber-700 font-bold text-[10px]">Pendente</span>
+                          <span className="text-amber-700 dark:text-amber-400 font-bold text-[10px]">Pendente</span>
                         )}
                       </div>
-                      <div className="text-slate-600 mt-0.5">{formatarMoeda(comp.valorDevido)}</div>
+                      <div className="text-slate-600 dark:text-slate-400 mt-0.5">{formatarMoeda(comp.valorDevido)}</div>
                     </div>
                   ))}
                 </div>
               </div>
 
               {/* Termo de Homologação & Configuração dos Termos (A4 Retrato) */}
-              <div className="p-4 bg-indigo-50/50 border border-indigo-200/80 rounded-xl space-y-3">
+              <div className="p-4 bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-900 rounded-xl space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
-                    <span className="text-xs font-bold text-indigo-900 flex items-center gap-1.5 uppercase tracking-wider">
-                      <FileText className="w-4 h-4 text-indigo-700" />
+                    <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5 uppercase tracking-wider">
+                      <FileText className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
                       Termo de Rescisão (TRCT) e Termo de Homologação (Modelo Oficial A4)
                     </span>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                       Geração conjunta em 2 páginas A4 retrato conforme modelo oficial do Ministério do Trabalho
                     </p>
                   </div>
-                  <label className="flex items-center gap-2 cursor-pointer bg-white px-2.5 py-1.5 rounded-lg border border-indigo-200 text-xs font-semibold text-slate-700 hover:bg-indigo-50/50 self-start sm:self-auto">
+                  <label className="flex items-center gap-2 cursor-pointer bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-indigo-50/50 self-start sm:self-auto">
                     <input
                       type="checkbox"
                       checked={isMinuta}
@@ -493,7 +1149,7 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
 
                 {/* Campo 155 - Ressalvas */}
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Campo 155 – Ressalvas (Página 2 - Termo de Homologação)
                   </label>
                   <textarea
@@ -501,24 +1157,24 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                     value={ressalvas}
                     onChange={e => setRessalvas(e.target.value)}
                     placeholder="Espaço para discriminar eventuais ressalvas levantadas no ato da rescisão contratual. Se vazio, o campo permanecerá limpo no documento oficial."
-                    className="w-full text-xs border border-slate-300 rounded-lg p-2.5 bg-white text-slate-800 placeholder-slate-400 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                    className="w-full text-xs border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   />
-                  <span className="text-[10px] text-slate-500">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
                     O texto preenchido acima aparecerá exatamente no quadro do Campo 155 na 2ª página do PDF. Se estiver vazio, não imprime nenhum marcador.
                   </span>
                 </div>
 
                 {/* Validação de Conciliação e Balanço Líquido */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-indigo-200/60 bg-white p-2.5 rounded-lg border border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
                   <div className="text-xs">
-                    <span className="text-slate-500">Conferência dos Totais: </span>
-                    <span className="font-semibold text-slate-800">Total Bruto ({formatarMoeda(simulacao.totalBruto)})</span>
+                    <span className="text-slate-500 dark:text-slate-400">Conferência dos Totais: </span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">Total Bruto ({formatarMoeda(simulacao.totalBruto)})</span>
                     <span className="text-slate-400"> - </span>
-                    <span className="font-semibold text-rose-700">Deduções ({formatarMoeda(simulacao.totalDescontos)})</span>
+                    <span className="font-semibold text-rose-700 dark:text-rose-400">Deduções ({formatarMoeda(simulacao.totalDescontos)})</span>
                     <span className="text-slate-400"> = </span>
-                    <span className="font-bold text-indigo-700">Líquido ({formatarMoeda(simulacao.liquidoRescisao)})</span>
+                    <span className="font-bold text-indigo-700 dark:text-indigo-400">Líquido ({formatarMoeda(simulacao.liquidoRescisao)})</span>
                   </div>
-                  <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     Total Líquido validado até o centavo
                   </span>
@@ -526,12 +1182,12 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
               </div>
 
               {/* Pendências Documentais para Conclusão */}
-              <div className="p-4 bg-amber-50/50 border border-amber-200/70 rounded-xl space-y-2">
-                <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
-                  <ShieldAlert className="w-4 h-4 text-amber-700" />
+              <div className="p-4 bg-amber-50/50 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-900 rounded-xl space-y-2">
+                <span className="text-xs font-bold text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4 text-amber-700 dark:text-amber-400" />
                   Checklist Obrigatório de Pendências para Desligamento:
                 </span>
-                <ul className="text-xs text-amber-800 space-y-1 pl-5 list-disc">
+                <ul className="text-xs text-amber-800 dark:text-amber-200/90 space-y-1 pl-5 list-disc">
                   {simulacao.pendenciasDocumentais.map((pend, idx) => (
                     <li key={idx}>{pend}</li>
                   ))}
