@@ -1098,14 +1098,14 @@ function desenharTRCTPagina1(
       '99 Ajuste do Saldo Devedor',
       0,
     ],
-    // Linha adicional: Dobra de Férias Art. 137 CLT quando houver
+    // Linha adicional: Dobra de Férias Art. 137 CLT e verbas de FGTS (Rescisão Por Fora) quando habilitadas
     [
       feriasDobrBase > 0 ? '66.2 Dobra Férias Venc. (Art. 137)' : '',
       feriasDobrBase,
-      '',
-      0,
-      '',
-      0,
+      (rescisao.valorFGTSMensaisRescisao || 0) > 0 ? '95 FGTS Mensais do Período' : '',
+      rescisao.valorFGTSMensaisRescisao || 0,
+      (rescisao.valorMultaFGTSRescisao || 0) > 0 ? '96 Multa 40% FGTS (Indenizada)' : '',
+      rescisao.valorMultaFGTSRescisao || 0,
     ],
     // Linha vazia 2
     ['', 0, '', 0, '', 0],

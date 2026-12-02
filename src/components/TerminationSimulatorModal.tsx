@@ -17,6 +17,7 @@ import {
   Umbrella,
   SlidersHorizontal,
   Ban,
+  Landmark,
 } from 'lucide-react';
 
 interface Props {
@@ -63,6 +64,10 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
   const [outrosDescontosValor, setOutrosDescontosValor] = useState<number>(0);
   const [outrosDescontosDescricao, setOutrosDescontosDescricao] = useState<string>('');
 
+  // Controles de Rescisão Por Fora (FGTS Mensal do Período + Multa 40%)
+  const [incluirFGTSMensaisRescisao, setIncluirFGTSMensaisRescisao] = useState<boolean>(false);
+  const [incluirMulta40FGTSRescisao, setIncluirMulta40FGTSRescisao] = useState<boolean>(false);
+
   // Férias carregadas da API caso o prop venha vazio
   const [feriasCarregadas, setFeriasCarregadas] = useState<PeriodoFerias[]>([]);
 
@@ -105,6 +110,8 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
       setDescontarOutros(false);
       setOutrosDescontosValor(0);
       setOutrosDescontosDescricao('');
+      setIncluirFGTSMensaisRescisao(false);
+      setIncluirMulta40FGTSRescisao(false);
 
       if (empregado.dataDesligamento) {
         setDataDesligamento(empregado.dataDesligamento);
@@ -140,6 +147,9 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
     descontarOutros,
     outrosDescontosValor,
     outrosDescontosDescricao,
+    rescisaoPorFora: incluirFGTSMensaisRescisao || incluirMulta40FGTSRescisao,
+    incluirFGTSMensaisRescisao,
+    incluirMulta40FGTSRescisao,
   };
 
   useEffect(() => {
@@ -171,6 +181,8 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
     descontarOutros,
     outrosDescontosValor,
     outrosDescontosDescricao,
+    incluirFGTSMensaisRescisao,
+    incluirMulta40FGTSRescisao,
     feriasEfetivas.length,
   ]);
 
@@ -671,6 +683,127 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                 </div>
               </div>
 
+              {/* BLOCO DEDICADO: FGTS DA ADMISSÃO ATÉ A DEMISSÃO & RESCISÃO POR FORA */}
+              {(() => {
+                const totalFGTSPeriodo = simulacao.demonstrativoFGTS?.totalCalculado || 0;
+                const totalMesesFGTS =
+                  simulacao.demonstrativoFGTS?.totalMeses ??
+                  simulacao.demonstrativoFGTS?.competenciasCalculadas?.length ??
+                  0;
+                const aliqFGTSExib = simulacao.demonstrativoFGTS?.aliquotaAplicada ?? (empregado.vinculo === 'APRENDIZ' ? 2 : 8);
+                const baseParaMulta40 = simulacao.saldoFGTSParaMulta || totalFGTSPeriodo;
+                const multa40Prevista = aliqFGTSExib > 0 ? Math.round((baseParaMulta40 * 0.40) * 100) / 100 : 0;
+                const porForaAtiva = incluirFGTSMensaisRescisao || incluirMulta40FGTSRescisao;
+
+                return (
+                  <div className="p-4 bg-violet-50/60 dark:bg-violet-950/25 border border-violet-200 dark:border-violet-900/80 rounded-xl space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 bg-violet-100 dark:bg-violet-900/60 text-violet-800 dark:text-violet-300 rounded-lg">
+                          <Landmark className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-xs font-extrabold uppercase tracking-wider text-violet-950 dark:text-violet-200">
+                            FGTS da Admissão até a Demissão &amp; Rescisão Por Fora
+                          </h3>
+                          <p className="text-[11px] text-violet-800/80 dark:text-violet-300/80">
+                            Apuração mês a mês de {formatarData(simulacao.demonstrativoFGTS?.periodoInicio || empregado.dataAdmissao)} até {formatarData(simulacao.demonstrativoFGTS?.periodoFim || dataDesligamento)} ({totalMesesFGTS} competência(s) · {aliqFGTSExib}%).
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const proximo = !porForaAtiva;
+                          setIncluirFGTSMensaisRescisao(proximo);
+                          setIncluirMulta40FGTSRescisao(proximo);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shrink-0 ${
+                          porForaAtiva
+                            ? 'bg-violet-600 text-white shadow-xs hover:bg-violet-700'
+                            : 'bg-white dark:bg-slate-900 text-violet-700 dark:text-violet-300 border border-violet-300 dark:border-violet-700 hover:bg-violet-50 dark:hover:bg-violet-950/60'
+                        }`}
+                      >
+                        {porForaAtiva ? 'Rescisão Por Fora Ativa (Desativar Tudo)' : 'Ativar Rescisão Por Fora (FGTS + 40%)'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-violet-200/80 dark:border-violet-900/60">
+                        <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase block">
+                          FGTS Mensais ({totalMesesFGTS} meses)
+                        </span>
+                        <span className="text-sm font-extrabold text-slate-900 dark:text-slate-100 font-mono block mt-0.5">
+                          {formatarMoeda(totalFGTSPeriodo)}
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {incluirFGTSMensaisRescisao ? 'Incluído no total da rescisão' : 'Calculado da admissão à demissão'}
+                        </span>
+                      </div>
+
+                      <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-violet-200/80 dark:border-violet-900/60">
+                        <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase block">
+                          Multa 40% do FGTS
+                        </span>
+                        <span className="text-sm font-extrabold text-violet-700 dark:text-violet-400 font-mono block mt-0.5">
+                          {formatarMoeda(multa40Prevista)}
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {incluirMulta40FGTSRescisao ? 'Somada ao líquido da rescisão' : `40% sobre base de ${formatarMoeda(baseParaMulta40)}`}
+                        </span>
+                      </div>
+
+                      <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-violet-200/80 dark:border-violet-900/60">
+                        <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase block">
+                          Total FGTS + Multa 40%
+                        </span>
+                        <span className="text-sm font-extrabold text-emerald-700 dark:text-emerald-400 font-mono block mt-0.5">
+                          {formatarMoeda(totalFGTSPeriodo + multa40Prevista)}
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {porForaAtiva
+                            ? `Adicionado à rescisão: ${formatarMoeda((simulacao.valorFGTSMensaisRescisao || 0) + (simulacao.valorMultaFGTSRescisao || 0))}`
+                            : 'Selecione abaixo para incluir na rescisão'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                      <label className="flex items-center justify-between p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-violet-200 dark:border-violet-800 cursor-pointer">
+                        <span className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={incluirFGTSMensaisRescisao}
+                            onChange={e => setIncluirFGTSMensaisRescisao(e.target.checked)}
+                            className="rounded text-violet-600"
+                          />
+                          Incluir FGTS mensais de todo o período (Rescisão Por Fora)
+                        </span>
+                        <span className="font-mono font-bold text-violet-700 dark:text-violet-400 shrink-0 ml-2">
+                          + {formatarMoeda(totalFGTSPeriodo)}
+                        </span>
+                      </label>
+
+                      <label className="flex items-center justify-between p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-violet-200 dark:border-violet-800 cursor-pointer">
+                        <span className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={incluirMulta40FGTSRescisao}
+                            onChange={e => setIncluirMulta40FGTSRescisao(e.target.checked)}
+                            className="rounded text-violet-600"
+                          />
+                          Incluir multa de 40% do FGTS (Rescisão Por Fora)
+                        </span>
+                        <span className="font-mono font-bold text-violet-700 dark:text-violet-400 shrink-0 ml-2">
+                          + {formatarMoeda(multa40Prevista)}
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* BLOCO DEDICADO: OPÇÃO DE DESCONTAR OU NÃO VALORES NA RESCISÃO */}
               <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -992,6 +1125,24 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                         <td className="py-2 px-3 text-right">-</td>
                       </tr>
                     )}
+                    {(simulacao.valorFGTSMensaisRescisao || 0) > 0 && (
+                      <tr className="bg-violet-50/50 dark:bg-violet-950/25">
+                        <td className="py-2 px-3 font-medium">FGTS Mensais do Período (Admissão até Demissão)</td>
+                        <td className="py-2 px-3 font-mono">{simulacao.mesesFGTSCalculados ?? simulacao.demonstrativoFGTS.competenciasCalculadas.length} competência(s) ({simulacao.demonstrativoFGTS.aliquotaAplicada ?? 8}%)</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Rescisão Por Fora · Lei nº 8.036/90</td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.valorFGTSMensaisRescisao || 0)}</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                      </tr>
+                    )}
+                    {(simulacao.valorMultaFGTSRescisao || 0) > 0 && (
+                      <tr className="bg-violet-50/50 dark:bg-violet-950/25">
+                        <td className="py-2 px-3 font-medium">Multa Rescisória de 40% sobre FGTS</td>
+                        <td className="py-2 px-3 font-mono">40% s/ {formatarMoeda(simulacao.saldoFGTSParaMulta)}</td>
+                        <td className="py-2 px-3 text-slate-500 dark:text-slate-400">Rescisão Por Fora · Art. 18 § 1º Lei 8.036/90</td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.valorMultaFGTSRescisao || 0)}</td>
+                        <td className="py-2 px-3 text-right">-</td>
+                      </tr>
+                    )}
 
                     {/* Descontos detalhados */}
                     {simulacao.descontos.inssSaldoSalario > 0 && (
@@ -1088,37 +1239,48 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                 </table>
               </div>
 
-              {/* Demonstrativo do FGTS por Competência e Multa */}
+              {/* Demonstrativo do FGTS por Competência (Admissão até Demissão) e Multa */}
               <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <span className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
-                      Demonstrativo do FGTS &amp; Multa Rescisória (Guia GRRF / FGTS Digital)
+                      Demonstrativo Completo do FGTS (Admissão até Demissão · {simulacao.demonstrativoFGTS.competenciasCalculadas.length} competências)
                     </span>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Conferência de depósitos obrigatórios por competência
+                      Período de {formatarData(simulacao.demonstrativoFGTS.periodoInicio || empregado.dataAdmissao)} até {formatarData(simulacao.demonstrativoFGTS.periodoFim || dataDesligamento)} · Total apurado: <strong className="text-slate-800 dark:text-slate-200 font-mono">{formatarMoeda(simulacao.demonstrativoFGTS.totalCalculado)}</strong> · Diferença pendente: <strong className="text-amber-700 dark:text-amber-400 font-mono">{formatarMoeda(simulacao.demonstrativoFGTS.diferencasPendentes)}</strong>
                     </p>
                   </div>
-                  <div className="text-right">
-                    <span className="text-xs text-slate-500 dark:text-slate-400">Multa Rescisória:</span>
-                    <div className="text-base font-bold text-rose-700 dark:text-rose-400">
+                  <div className="text-left sm:text-right shrink-0">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      Multa Rescisória ({simulacao.percentualMultaFGTS ?? 0}%):
+                    </span>
+                    <div className="text-base font-bold text-rose-700 dark:text-rose-400 font-mono">
                       {formatarMoeda(simulacao.multaFGTS)}
                     </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-700">
-                  {simulacao.demonstrativoFGTS.competenciasCalculadas.slice(0, 8).map((comp, idx) => (
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-700 max-h-60 overflow-y-auto pr-1">
+                  {simulacao.demonstrativoFGTS.competenciasCalculadas.map((comp, idx) => (
                     <div key={idx} className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px]">
                       <div className="flex items-center justify-between font-mono">
                         <span className="font-semibold text-slate-700 dark:text-slate-300">{comp.competencia}</span>
                         {comp.depositado ? (
-                          <span className="text-emerald-700 dark:text-emerald-400 font-bold text-[10px]">Comprovado</span>
+                          <span className="text-emerald-700 dark:text-emerald-400 font-bold text-[10px]">Depositado</span>
                         ) : (
-                          <span className="text-amber-700 dark:text-amber-400 font-bold text-[10px]">Pendente</span>
+                          <span className="text-amber-700 dark:text-amber-400 font-bold text-[10px]">
+                            {incluirFGTSMensaisRescisao ? 'Por Fora' : 'Pendente'}
+                          </span>
                         )}
                       </div>
-                      <div className="text-slate-600 dark:text-slate-400 mt-0.5">{formatarMoeda(comp.valorDevido)}</div>
+                      <div className="text-slate-800 dark:text-slate-200 font-semibold font-mono mt-0.5">
+                        {formatarMoeda(comp.valorDevido)}
+                      </div>
+                      {comp.baseCalculo !== undefined && (
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                          Base {formatarMoeda(comp.baseCalculo)} {comp.diasTrabalhados ? `(${comp.diasTrabalhados}d)` : ''}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

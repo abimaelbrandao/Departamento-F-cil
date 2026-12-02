@@ -678,9 +678,94 @@ export function calcularRescisaoCompleta(
     ? Math.max(0, Math.round(Number(opcoes.outrosDescontosValor || 0) * 100) / 100)
     : 0;
 
-  // 6. Multa Rescisória do FGTS (40% sem justa causa / indireta / antecipada empregador; 20% acordo 484-A)
+  // 6. FGTS Completo da Admissão até a Demissão & Multa Rescisória (40% ou 20%)
+  const incluirFGTSMensaisRescisao = Boolean(opcoes.incluirFGTSMensaisRescisao);
+  const incluirMulta40FGTSRescisao = Boolean(opcoes.incluirMulta40FGTSRescisao);
+  const rescisaoPorFora = Boolean(
+    opcoes.rescisaoPorFora || incluirFGTSMensaisRescisao || incluirMulta40FGTSRescisao
+  );
+
+  const aliqFGTSMensal =
+    ehEstagio || ehDiretor || (empregado.optanteFGTS === false && !rescisaoPorFora)
+      ? 0
+      : ehAprendiz
+      ? 0.02
+      : (empregado.aliquotaFGTS || 0.08);
+
+  const demonstrativoFGTSCompetencias: RescisaoSimulada['demonstrativoFGTS']['competenciasCalculadas'] = [];
+  let totalDevido = 0;
+
+  if (dDesligamento >= dAdmissao) {
+    const startTotalMonths = dAdmissao.getFullYear() * 12 + dAdmissao.getMonth();
+    const endTotalMonths = dDesligamento.getFullYear() * 12 + dDesligamento.getMonth();
+
+    for (let mIdx = startTotalMonths; mIdx <= endTotalMonths; mIdx++) {
+      const ano = Math.floor(mIdx / 12);
+      const mes = mIdx % 12;
+      const diasNoMes = new Date(ano, mes + 1, 0).getDate();
+      const compNome = `${String(mes + 1).padStart(2, '0')}/${ano}`;
+
+      const ehMesAdmissao = ano === dAdmissao.getFullYear() && mes === dAdmissao.getMonth();
+      const ehMesDesligamento = ano === dDesligamento.getFullYear() && mes === dDesligamento.getMonth();
+
+      let diasTrabalhadosMes = diasNoMes;
+      let baseCalculoMes = salarioBase;
+
+      if (ehMesAdmissao && ehMesDesligamento) {
+        diasTrabalhadosMes = saldoSalarioDias;
+        baseCalculoMes = valorSaldoSalario;
+      } else if (ehMesAdmissao) {
+        if (dAdmissao.getDate() === 1) {
+          diasTrabalhadosMes = diasNoMes;
+          baseCalculoMes = salarioBase;
+        } else {
+          diasTrabalhadosMes = Math.max(1, diasNoMes - dAdmissao.getDate() + 1);
+          baseCalculoMes = Math.round(Math.min(salarioBase, salarioDia * diasTrabalhadosMes) * 100) / 100;
+        }
+      } else if (ehMesDesligamento) {
+        diasTrabalhadosMes = saldoSalarioDias;
+        baseCalculoMes = valorSaldoSalario;
+      }
+
+      const valorMesDevido = Math.round((baseCalculoMes * aliqFGTSMensal) * 100) / 100;
+      totalDevido = Math.round((totalDevido + valorMesDevido) * 100) / 100;
+
+      demonstrativoFGTSCompetencias.push({
+        competencia: compNome,
+        baseCalculo: baseCalculoMes,
+        diasTrabalhados: diasTrabalhadosMes,
+        aliquota: Math.round(aliqFGTSMensal * 10000) / 100,
+        valorDevido: valorMesDevido,
+        depositado: false,
+      });
+    }
+  }
+
+  // Reconcilia marcação de depositado conforme saldo comprovado informado pelo usuário
+  const totalDepositado = saldoFGTSAtualComprovado > 0
+    ? Math.min(totalDevido, Math.round(Number(saldoFGTSAtualComprovado) * 100) / 100)
+    : 0;
+
+  if (totalDepositado > 0) {
+    let restanteComprovado = totalDepositado;
+    for (const comp of demonstrativoFGTSCompetencias) {
+      if (restanteComprovado >= comp.valorDevido && comp.valorDevido > 0) {
+        comp.depositado = true;
+        restanteComprovado = Math.round((restanteComprovado - comp.valorDevido) * 100) / 100;
+      } else {
+        comp.depositado = false;
+      }
+    }
+  }
+
+  const mesesFGTSCalculados = demonstrativoFGTSCompetencias.length;
+  const saldoFGTSEstimado = totalDevido;
+  const saldoBaseParaMulta = saldoFGTSAtualComprovado > 0 ? saldoFGTSAtualComprovado : saldoFGTSEstimado;
+
   let percentualMultaFGTS = 0;
-  if (
+  if (incluirMulta40FGTSRescisao) {
+    percentualMultaFGTS = 0.40;
+  } else if (
     motivo === 'SEM_JUSTA_CAUSA_EMPREGADOR' ||
     motivo === 'RESCISAO_INDIRETA' ||
     motivo === 'RESCISAO_ANTECIPADA_EXPERIENCIA'
@@ -690,41 +775,13 @@ export function calcularRescisaoCompleta(
     percentualMultaFGTS = 0.20;
   }
 
-  const aliqFGTSMensal = empregado.optanteFGTS === false || ehEstagio || ehDiretor
-    ? 0
-    : ehAprendiz
-    ? 0.02
-    : (empregado.aliquotaFGTS || 0.08);
+  const multaFGTS = aliqFGTSMensal > 0
+    ? Math.round((saldoBaseParaMulta * percentualMultaFGTS) * 100) / 100
+    : 0;
 
-  const mesesTrabalhadosTotal = Math.max(
-    1,
-    ((dDesligamento.getFullYear() - dAdmissao.getFullYear()) * 12) +
-    (dDesligamento.getMonth() - dAdmissao.getMonth()) + 1
-  );
-  const saldoFGTSEstimado = Math.round((salarioBase * aliqFGTSMensal * mesesTrabalhadosTotal) * 100) / 100;
-  const saldoBaseParaMulta = saldoFGTSAtualComprovado > 0 ? saldoFGTSAtualComprovado : saldoFGTSEstimado;
-  const multaFGTS = aliqFGTSMensal > 0 ? Math.round((saldoBaseParaMulta * percentualMultaFGTS) * 100) / 100 : 0;
-
-  // 7. Demonstrativo do FGTS por competência
-  const demonstrativoFGTSCompetencias = [];
-  let totalDepositado = 0;
-  let totalDevido = 0;
-
-  for (let i = 0; i < Math.min(12, mesesTrabalhadosTotal); i++) {
-    const dComp = new Date(dDesligamento);
-    dComp.setMonth(dComp.getMonth() - i);
-    const compNome = `${String(dComp.getMonth() + 1).padStart(2, '0')}/${dComp.getFullYear()}`;
-    const valorMesDevido = Math.round((salarioBase * aliqFGTSMensal) * 100) / 100;
-    const depositado = i > 1;
-    totalDevido += valorMesDevido;
-    if (depositado) totalDepositado += valorMesDevido;
-
-    demonstrativoFGTSCompetencias.push({
-      competencia: compNome,
-      valorDevido: valorMesDevido,
-      depositado
-    });
-  }
+  // Valores de FGTS incluídos diretamente na rescisão quando selecionados no modo "Rescisão Por Fora"
+  const valorFGTSMensaisRescisao = incluirFGTSMensaisRescisao ? Math.round(totalDevido * 100) / 100 : 0;
+  const valorMultaFGTSRescisao = incluirMulta40FGTSRescisao ? multaFGTS : 0;
 
   // 8. Totais e Deduções
   const totalBruto = Math.round((
@@ -732,7 +789,9 @@ export function calcularRescisaoCompleta(
     valorAvisoPrevio +
     decimoTerceiroProporcional +
     decimoTerceiroIndenizado +
-    totalFeriasDevidas
+    totalFeriasDevidas +
+    valorFGTSMensaisRescisao +
+    valorMultaFGTSRescisao
   ) * 100) / 100;
 
   const totalDescontos = aplicarDescontos
@@ -755,6 +814,16 @@ export function calcularRescisaoCompleta(
   // Prazo de pagamento da rescisão: Art. 477 § 6º da CLT (até 10 dias corridos do término do contrato)
   const dLimite = new Date(dDesligamento);
   dLimite.setDate(dLimite.getDate() + 10);
+
+  const pendenciasDocumentais = [
+    'Exame Médico Demissional (ASO Demissional)',
+    'Devolução de crachá e equipamentos de trabalho',
+    rescisaoPorFora
+      ? 'Recibo discriminado de quitação direta (Rescisão Por Fora / FGTS e Multa)'
+      : 'Comprovante de entrega da Guia GRRF / FGTS Digital',
+    'Assinatura do Termo de Rescisão de Contrato de Trabalho (TRCT)',
+    'Anotação de baixa na Carteira de Trabalho Digital (eSocial S-2299)'
+  ];
 
   return {
     id: `rescisao-${empregado.id}-${Date.now()}`,
@@ -803,6 +872,11 @@ export function calcularRescisaoCompleta(
       : '1 - Contrato de trabalho por prazo indeterminado',
     multaFGTS,
     saldoFGTSParaMulta: saldoBaseParaMulta,
+    rescisaoPorFora,
+    valorFGTSMensaisRescisao,
+    valorMultaFGTSRescisao,
+    percentualMultaFGTS: Math.round(percentualMultaFGTS * 100),
+    mesesFGTSCalculados,
     descontos: {
       inssSaldoSalario,
       irrfRescisao,
@@ -831,6 +905,9 @@ export function calcularRescisaoCompleta(
       incluirDobraFerias,
       incluirFeriasProporcionais,
       incluirFeriasAvisoPrevio,
+      rescisaoPorFora,
+      incluirFGTSMensaisRescisao,
+      incluirMulta40FGTSRescisao,
     },
     totalBruto,
     totalDescontos,
@@ -838,17 +915,15 @@ export function calcularRescisaoCompleta(
     dataLimitePagamento: paraISO(dLimite),
     demonstrativoFGTS: {
       competenciasCalculadas: demonstrativoFGTSCompetencias,
-      totalCalculado: Math.round(totalDevido * 100) / 100,
-      totalDepositado: Math.round(totalDepositado * 100) / 100,
-      diferencasPendentes: Math.round((totalDevido - totalDepositado) * 100) / 100,
+      totalCalculado: totalDevido,
+      totalDepositado,
+      diferencasPendentes: Math.max(0, Math.round((totalDevido - totalDepositado) * 100) / 100),
+      periodoInicio: paraISO(dAdmissao),
+      periodoFim: paraISO(dDesligamento),
+      totalMeses: mesesFGTSCalculados,
+      aliquotaAplicada: Math.round(aliqFGTSMensal * 10000) / 100,
     },
-    pendenciasDocumentais: [
-      'Exame Médico Demissional (ASO Demissional)',
-      'Devolução de crachá e equipamentos de trabalho',
-      'Comprovante de entrega da Guia GRRF / FGTS Digital',
-      'Assinatura do Termo de Rescisão de Contrato de Trabalho (TRCT)',
-      'Anotação de baixa na Carteira de Trabalho Digital (eSocial S-2299)'
-    ],
+    pendenciasDocumentais,
     status: 'SIMULACAO',
   };
 }

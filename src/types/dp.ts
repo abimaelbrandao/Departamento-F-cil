@@ -478,6 +478,10 @@ export interface OpcoesRescisao {
   descontarOutros?: boolean;
   outrosDescontosValor?: number;
   outrosDescontosDescricao?: string;
+  // Controle de Rescisão Por Fora (FGTS Mensais do Período + Multa 40%)
+  rescisaoPorFora?: boolean;
+  incluirFGTSMensaisRescisao?: boolean;
+  incluirMulta40FGTSRescisao?: boolean;
 }
 
 export interface RescisaoSimulada {
@@ -536,6 +540,11 @@ export interface RescisaoSimulada {
   isMinuta?: boolean; // Pagamento pendente vs efetivo
   multaFGTS: number; // 40% ou 20%
   saldoFGTSParaMulta: number;
+  rescisaoPorFora?: boolean;
+  valorFGTSMensaisRescisao?: number;
+  valorMultaFGTSRescisao?: number;
+  percentualMultaFGTS?: number;
+  mesesFGTSCalculados?: number;
   descontos: {
     inssSaldoSalario: number;
     irrfRescisao: number;
@@ -556,10 +565,21 @@ export interface RescisaoSimulada {
   liquidoRescisao: number;
   dataLimitePagamento: string; // 10 dias corridos
   demonstrativoFGTS: {
-    competenciasCalculadas: { competencia: string; valorDevido: number; depositado: boolean }[];
+    competenciasCalculadas: {
+      competencia: string;
+      baseCalculo?: number;
+      diasTrabalhados?: number;
+      aliquota?: number;
+      valorDevido: number;
+      depositado: boolean;
+    }[];
     totalCalculado: number;
     totalDepositado: number;
     diferencasPendentes: number;
+    periodoInicio?: string;
+    periodoFim?: string;
+    totalMeses?: number;
+    aliquotaAplicada?: number;
   };
   pendenciasDocumentais: string[];
   status: 'SIMULACAO' | 'CONFIRMADA' | 'PAGA' | 'HOMOLOGADA' | 'CANCELADA';
