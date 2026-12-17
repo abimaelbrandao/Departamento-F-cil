@@ -1,5 +1,5 @@
 import { Empresa, Empregado, FolhaEmpregado, CompetenciaFolha, LancamentoVariavel, PeriodoFerias, RescisaoSimulada, ContratoDocumento, Afastamento, ItemAgendaObrigacao, ESocialEvento, MovimentacaoMensalEmpresa, MotivoRescisao } from '../types/dp';
-import { EMPRESAS_INICIAIS, EMPREGADOS_INICIAIS, PERIODOS_FERIAS_INICIAIS } from '../data/initialData';
+import { auth } from '../firebase';
 import { validarCPF } from '../utils/formatters';
 import { calcularFeriasComApropriacao, calcularRescisaoCompleta } from './calculosFeriasRescisao';
 import { processarFolhaEmpregado, empregadoElegivelNaCompetencia } from './calculosTrabalhistas';
@@ -28,14 +28,27 @@ const rawApiUrl = (
 ).trim();
 const API_BASE_URL = /^https?:\/\//i.test(rawApiUrl) ? rawApiUrl.replace(/\/$/, '') : '';
 
-// Cache local de segurança para contingência caso a rota do servidor esteja offline ou em deploy estático puro
-const CACHE_EMPRESAS_KEY = 'dp_facil_empresas_cache_v1';
-const CACHE_DELETED_EMPRESAS_KEY = 'dp_facil_empresas_deleted_v1';
+function getActiveUidScope(): string {
+  try {
+    const uid = auth.currentUser?.uid;
+    return uid ? uid.replace(/[^a-zA-Z0-9_-]/g, '_') : 'anon';
+  } catch {
+    return 'anon';
+  }
+}
+
+function scopedKey(baseKey: string): string {
+  return `${baseKey}__${getActiveUidScope()}`;
+}
+
+// Cache local de segurança isolado por usuário autenticado (sempre inicia zerado para novas contas)
+const CACHE_EMPRESAS_KEY = 'dp_facil_empresas_cache_v2';
+const CACHE_DELETED_EMPRESAS_KEY = 'dp_facil_empresas_deleted_v2';
 
 function getDeletedEmpresasIds(): Set<string> {
   try {
     if (typeof window === 'undefined') return new Set();
-    const raw = localStorage.getItem(CACHE_DELETED_EMPRESAS_KEY);
+    const raw = localStorage.getItem(scopedKey(CACHE_DELETED_EMPRESAS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return new Set(parsed.map(String));
@@ -51,7 +64,7 @@ function markEmpresaDeletedLocal(id: string) {
     if (typeof window === 'undefined') return;
     const ids = getDeletedEmpresasIds();
     ids.add(id);
-    localStorage.setItem(CACHE_DELETED_EMPRESAS_KEY, JSON.stringify(Array.from(ids)));
+    localStorage.setItem(scopedKey(CACHE_DELETED_EMPRESAS_KEY), JSON.stringify(Array.from(ids)));
   } catch {
     // ignora erro de escrita
   }
@@ -62,7 +75,7 @@ function unmarkEmpresaDeletedLocal(id: string) {
     if (typeof window === 'undefined') return;
     const ids = getDeletedEmpresasIds();
     if (ids.delete(id)) {
-      localStorage.setItem(CACHE_DELETED_EMPRESAS_KEY, JSON.stringify(Array.from(ids)));
+      localStorage.setItem(scopedKey(CACHE_DELETED_EMPRESAS_KEY), JSON.stringify(Array.from(ids)));
     }
   } catch {
     // ignora erro de escrita
@@ -72,8 +85,8 @@ function unmarkEmpresaDeletedLocal(id: string) {
 function getEmpresasCache(): Empresa[] {
   const deleted = getDeletedEmpresasIds();
   try {
-    if (typeof window === 'undefined') return EMPRESAS_INICIAIS;
-    const item = localStorage.getItem(CACHE_EMPRESAS_KEY);
+    if (typeof window === 'undefined') return [];
+    const item = localStorage.getItem(scopedKey(CACHE_EMPRESAS_KEY));
     if (item) {
       const parsed = JSON.parse(item);
       if (Array.isArray(parsed)) {
@@ -83,26 +96,26 @@ function getEmpresasCache(): Empresa[] {
   } catch (e) {
     console.warn('Erro ao ler cache local de empresas:', e);
   }
-  return EMPRESAS_INICIAIS.filter(e => !deleted.has(e.id));
+  return [];
 }
 
 function setEmpresasCache(empresas: Empresa[]) {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(CACHE_EMPRESAS_KEY, JSON.stringify(empresas));
+      localStorage.setItem(scopedKey(CACHE_EMPRESAS_KEY), JSON.stringify(empresas));
     }
   } catch (e) {
     console.warn('Erro ao gravar cache local de empresas:', e);
   }
 }
 
-const CACHE_EMPREGADOS_KEY = 'dp_facil_empregados_cache_v1';
-const CACHE_DELETED_EMPREGADOS_KEY = 'dp_facil_empregados_deleted_v1';
+const CACHE_EMPREGADOS_KEY = 'dp_facil_empregados_cache_v2';
+const CACHE_DELETED_EMPREGADOS_KEY = 'dp_facil_empregados_deleted_v2';
 
 function getDeletedEmpregadosIds(): Set<string> {
   try {
     if (typeof window === 'undefined') return new Set();
-    const raw = localStorage.getItem(CACHE_DELETED_EMPREGADOS_KEY);
+    const raw = localStorage.getItem(scopedKey(CACHE_DELETED_EMPREGADOS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return new Set(parsed.map(String));
@@ -118,7 +131,7 @@ function markEmpregadoDeletedLocal(id: string) {
     if (typeof window === 'undefined') return;
     const ids = getDeletedEmpregadosIds();
     ids.add(id);
-    localStorage.setItem(CACHE_DELETED_EMPREGADOS_KEY, JSON.stringify(Array.from(ids)));
+    localStorage.setItem(scopedKey(CACHE_DELETED_EMPREGADOS_KEY), JSON.stringify(Array.from(ids)));
   } catch {
     // ignora
   }
@@ -129,7 +142,7 @@ function unmarkEmpregadoDeletedLocal(id: string) {
     if (typeof window === 'undefined') return;
     const ids = getDeletedEmpregadosIds();
     if (ids.delete(id)) {
-      localStorage.setItem(CACHE_DELETED_EMPREGADOS_KEY, JSON.stringify(Array.from(ids)));
+      localStorage.setItem(scopedKey(CACHE_DELETED_EMPREGADOS_KEY), JSON.stringify(Array.from(ids)));
     }
   } catch {
     // ignora
@@ -139,8 +152,8 @@ function unmarkEmpregadoDeletedLocal(id: string) {
 function getEmpregadosCache(): Empregado[] {
   const deleted = getDeletedEmpregadosIds();
   try {
-    if (typeof window === 'undefined') return EMPREGADOS_INICIAIS;
-    const item = localStorage.getItem(CACHE_EMPREGADOS_KEY);
+    if (typeof window === 'undefined') return [];
+    const item = localStorage.getItem(scopedKey(CACHE_EMPREGADOS_KEY));
     if (item) {
       const parsed = JSON.parse(item);
       if (Array.isArray(parsed)) {
@@ -150,32 +163,32 @@ function getEmpregadosCache(): Empregado[] {
   } catch (e) {
     console.warn('Erro ao ler cache local de colaboradores:', e);
   }
-  return EMPREGADOS_INICIAIS.filter(e => !deleted.has(e.id));
+  return [];
 }
 
 function setEmpregadosCache(empregados: Empregado[]) {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(CACHE_EMPREGADOS_KEY, JSON.stringify(empregados));
+      localStorage.setItem(scopedKey(CACHE_EMPREGADOS_KEY), JSON.stringify(empregados));
     }
   } catch (e) {
     console.warn('Erro ao gravar cache local de colaboradores:', e);
   }
 }
 
-const CACHE_COMPETENCIAS_KEY = 'dp_facil_competencias_cache_v1';
-const CACHE_DELETED_COMPETENCIAS_KEY = 'dp_facil_competencias_deleted_v1';
-const CACHE_DOCUMENTOS_KEY = 'dp_facil_documentos_cache_v1';
-const CACHE_RESCISOES_KEY = 'dp_facil_rescisoes_cache_v1';
-const CACHE_FERIAS_KEY = 'dp_facil_ferias_cache_v1';
-const CACHE_FOLHAS_KEY = 'dp_facil_folhas_cache_v1';
-const CACHE_LANCAMENTOS_KEY = 'dp_facil_lancamentos_cache_v1';
-const CACHE_DELETED_LANCAMENTOS_KEY = 'dp_facil_lancamentos_deleted_v1';
+const CACHE_COMPETENCIAS_KEY = 'dp_facil_competencias_cache_v2';
+const CACHE_DELETED_COMPETENCIAS_KEY = 'dp_facil_competencias_deleted_v2';
+const CACHE_DOCUMENTOS_KEY = 'dp_facil_documentos_cache_v2';
+const CACHE_RESCISOES_KEY = 'dp_facil_rescisoes_cache_v2';
+const CACHE_FERIAS_KEY = 'dp_facil_ferias_cache_v2';
+const CACHE_FOLHAS_KEY = 'dp_facil_folhas_cache_v2';
+const CACHE_LANCAMENTOS_KEY = 'dp_facil_lancamentos_cache_v2';
+const CACHE_DELETED_LANCAMENTOS_KEY = 'dp_facil_lancamentos_deleted_v2';
 
 function getDeletedLancamentosIds(): Set<string> {
   try {
     if (typeof window === 'undefined') return new Set();
-    const raw = localStorage.getItem(CACHE_DELETED_LANCAMENTOS_KEY);
+    const raw = localStorage.getItem(scopedKey(CACHE_DELETED_LANCAMENTOS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return new Set(parsed.map(String));
@@ -191,7 +204,7 @@ function markLancamentoDeletedLocal(id: string) {
     if (typeof window === 'undefined') return;
     const ids = getDeletedLancamentosIds();
     ids.add(id);
-    localStorage.setItem(CACHE_DELETED_LANCAMENTOS_KEY, JSON.stringify(Array.from(ids)));
+    localStorage.setItem(scopedKey(CACHE_DELETED_LANCAMENTOS_KEY), JSON.stringify(Array.from(ids)));
   } catch {
     // ignora
   }
@@ -201,7 +214,7 @@ function getLancamentosCache(): LancamentoVariavel[] {
   const deleted = getDeletedLancamentosIds();
   try {
     if (typeof window === 'undefined') return [];
-    const raw = localStorage.getItem(CACHE_LANCAMENTOS_KEY);
+    const raw = localStorage.getItem(scopedKey(CACHE_LANCAMENTOS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -217,7 +230,7 @@ function getLancamentosCache(): LancamentoVariavel[] {
 function setLancamentosCache(list: LancamentoVariavel[]) {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(CACHE_LANCAMENTOS_KEY, JSON.stringify(list));
+      localStorage.setItem(scopedKey(CACHE_LANCAMENTOS_KEY), JSON.stringify(list));
     }
   } catch {
     // ignora
@@ -287,7 +300,7 @@ type FolhasCacheMap = Record<string, FolhaEmpregado[]>; // key: `${empresaId}_${
 function getFolhasCacheMap(): FolhasCacheMap {
   try {
     if (typeof window === 'undefined') return {};
-    const raw = localStorage.getItem(CACHE_FOLHAS_KEY);
+    const raw = localStorage.getItem(scopedKey(CACHE_FOLHAS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') return parsed;
@@ -301,7 +314,7 @@ function getFolhasCacheMap(): FolhasCacheMap {
 function setFolhasCacheMap(map: FolhasCacheMap) {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(CACHE_FOLHAS_KEY, JSON.stringify(map));
+      localStorage.setItem(scopedKey(CACHE_FOLHAS_KEY), JSON.stringify(map));
     }
   } catch {
     // ignora
@@ -329,7 +342,7 @@ function compKey(empresaId: string, competencia: string) {
 function getDeletedCompetenciasKeys(): Set<string> {
   try {
     if (typeof window === 'undefined') return new Set();
-    const raw = localStorage.getItem(CACHE_DELETED_COMPETENCIAS_KEY);
+    const raw = localStorage.getItem(scopedKey(CACHE_DELETED_COMPETENCIAS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return new Set(parsed.map(String));
@@ -345,7 +358,7 @@ function markCompetenciaDeletedLocal(empresaId: string, competencia: string) {
     if (typeof window === 'undefined') return;
     const keys = getDeletedCompetenciasKeys();
     keys.add(compKey(empresaId, competencia));
-    localStorage.setItem(CACHE_DELETED_COMPETENCIAS_KEY, JSON.stringify(Array.from(keys)));
+    localStorage.setItem(scopedKey(CACHE_DELETED_COMPETENCIAS_KEY), JSON.stringify(Array.from(keys)));
   } catch {
     // ignora
   }
@@ -356,7 +369,7 @@ function unmarkCompetenciaDeletedLocal(empresaId: string, competencia: string) {
     if (typeof window === 'undefined') return;
     const keys = getDeletedCompetenciasKeys();
     if (keys.delete(compKey(empresaId, competencia))) {
-      localStorage.setItem(CACHE_DELETED_COMPETENCIAS_KEY, JSON.stringify(Array.from(keys)));
+      localStorage.setItem(scopedKey(CACHE_DELETED_COMPETENCIAS_KEY), JSON.stringify(Array.from(keys)));
     }
   } catch {
     // ignora
@@ -367,7 +380,7 @@ function getCompetenciasCache(): CompetenciaFolha[] {
   const deleted = getDeletedCompetenciasKeys();
   try {
     if (typeof window === 'undefined') return [];
-    const raw = localStorage.getItem(CACHE_COMPETENCIAS_KEY);
+    const raw = localStorage.getItem(scopedKey(CACHE_COMPETENCIAS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -383,7 +396,7 @@ function getCompetenciasCache(): CompetenciaFolha[] {
 function setCompetenciasCache(competencias: CompetenciaFolha[]) {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(CACHE_COMPETENCIAS_KEY, JSON.stringify(competencias));
+      localStorage.setItem(scopedKey(CACHE_COMPETENCIAS_KEY), JSON.stringify(competencias));
     }
   } catch {
     // ignora
@@ -405,7 +418,7 @@ function ordenarCompetencias(list: CompetenciaFolha[]): CompetenciaFolha[] {
 function getDocumentosCache(): ContratoDocumento[] {
   try {
     if (typeof window === 'undefined') return [];
-    const raw = localStorage.getItem(CACHE_DOCUMENTOS_KEY);
+    const raw = localStorage.getItem(scopedKey(CACHE_DOCUMENTOS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
@@ -419,7 +432,7 @@ function getDocumentosCache(): ContratoDocumento[] {
 function setDocumentosCache(docs: ContratoDocumento[]) {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(CACHE_DOCUMENTOS_KEY, JSON.stringify(docs));
+      localStorage.setItem(scopedKey(CACHE_DOCUMENTOS_KEY), JSON.stringify(docs));
     }
   } catch {
     // ignora
@@ -457,7 +470,7 @@ function ensureContratoAdmissaoLocal(emp: Empregado): ContratoDocumento | null {
 function getRescisoesCache(): RescisaoSimulada[] {
   try {
     if (typeof window === 'undefined') return [];
-    const raw = localStorage.getItem(CACHE_RESCISOES_KEY);
+    const raw = localStorage.getItem(scopedKey(CACHE_RESCISOES_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
@@ -471,7 +484,7 @@ function getRescisoesCache(): RescisaoSimulada[] {
 function setRescisoesCache(rescisoes: RescisaoSimulada[]) {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(CACHE_RESCISOES_KEY, JSON.stringify(rescisoes));
+      localStorage.setItem(scopedKey(CACHE_RESCISOES_KEY), JSON.stringify(rescisoes));
     }
   } catch {
     // ignora
@@ -480,8 +493,8 @@ function setRescisoesCache(rescisoes: RescisaoSimulada[]) {
 
 function getFeriasCache(): PeriodoFerias[] {
   try {
-    if (typeof window === 'undefined') return PERIODOS_FERIAS_INICIAIS;
-    const raw = localStorage.getItem(CACHE_FERIAS_KEY);
+    if (typeof window === 'undefined') return [];
+    const raw = localStorage.getItem(scopedKey(CACHE_FERIAS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
@@ -489,13 +502,13 @@ function getFeriasCache(): PeriodoFerias[] {
   } catch {
     // ignora
   }
-  return PERIODOS_FERIAS_INICIAIS;
+  return [];
 }
 
 function setFeriasCache(periodos: PeriodoFerias[]) {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(CACHE_FERIAS_KEY, JSON.stringify(periodos));
+      localStorage.setItem(scopedKey(CACHE_FERIAS_KEY), JSON.stringify(periodos));
     }
   } catch {
     // ignora
@@ -575,6 +588,17 @@ async function requestJson<T>(
     ...(options?.headers as Record<string, string> || {}),
   };
 
+  if (!reqHeaders.Authorization && !reqHeaders.authorization && auth.currentUser) {
+    try {
+      const token = await auth.currentUser.getIdToken(retryCount > 0);
+      if (token) {
+        reqHeaders.Authorization = `Bearer ${token}`;
+      }
+    } catch {
+      // prossegue sem token caso indisponível
+    }
+  }
+
   try {
     res = await fetch(fullUrl, {
       ...options,
@@ -586,6 +610,28 @@ async function requestJson<T>(
     ) as any;
     err.isBackendUnavailable = true;
     throw err;
+  }
+
+  if (res.status === 401 && retryCount === 0 && auth.currentUser) {
+    try {
+      const refreshed = await auth.currentUser.getIdToken(true);
+      if (refreshed) {
+        return requestJson<T>(
+          url,
+          {
+            ...options,
+            headers: {
+              ...(options?.headers as Record<string, string> || {}),
+              Authorization: `Bearer ${refreshed}`,
+            },
+          },
+          actionDescription,
+          1
+        );
+      }
+    } catch {
+      // segue para tratamento padrão de erro 401
+    }
   }
 
   const contentType = res.headers.get('content-type') || '';

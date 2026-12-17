@@ -354,8 +354,9 @@ export default function App() {
   };
 
   useEffect(() => {
+    setConfigAcesso(carregarConfiguracaoAcesso());
     carregarEmpresas();
-  }, []);
+  }, [user?.uid]);
 
   // Carrega lista de competências para a empresa ativa
   const carregarCompetencias = async (empId: string) => {
@@ -1581,7 +1582,7 @@ export default function App() {
                   <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30">
                     <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider block mb-1">Etapa 1</span>
                     <div className="text-xs font-bold text-slate-900 dark:text-slate-100">Cadastrar Empresa</div>
-                    <span className="text-[11px] text-slate-500">Razão Social e CNPJ</span>
+                    <span className="text-[11px] text-slate-500">Razão Social / Nome e CNPJ ou CPF</span>
                   </div>
                   <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 opacity-70">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Etapa 2</span>

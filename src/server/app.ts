@@ -1,8 +1,10 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
+import { AsyncLocalStorage } from 'async_hooks';
 import dotenv from 'dotenv';
-import { EMPRESAS_INICIAIS, EMPREGADOS_INICIAIS, RUBRICAS_SISTEMA, PERIODOS_FERIAS_INICIAIS, AGENDA_INICIAL, ESOCIAL_EVENTOS_INICIAIS } from '../data/initialData';
+import { RUBRICAS_SISTEMA } from '../data/initialData';
 import {
   processarFolhaEmpregado,
   empregadoElegivelNaCompetencia,
@@ -30,10 +32,151 @@ const IS_SERVERLESS = Boolean(
   process.env.NOW_REGION
 );
 const DATA_DIR = IS_SERVERLESS ? '/tmp' : path.join(process.cwd(), 'data');
-const DB_FILE = path.join(DATA_DIR, 'departamento_facil.json');
+const WORKSPACES_DIR = path.resolve(DATA_DIR, 'workspaces');
 
-// Interface para o banco persistente
-interface DatabaseSchema {
+function carregarFirebaseProjectId(): string {
+  const fromEnv = (process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || '').trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+      if (cfg && typeof cfg.projectId === 'string' && cfg.projectId.trim()) {
+        return cfg.projectId.trim();
+      }
+    }
+  } catch (err) {
+    console.warn('Aviso ao ler firebase-applet-config.json:', err);
+  }
+  return '';
+}
+
+const FIREBASE_PROJECT_ID = carregarFirebaseProjectId();
+const GOOGLE_SECURETOKEN_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+let certsCache: { certs: Record<string, string>; expiresAt: number } = {
+  certs: {},
+  expiresAt: 0,
+};
+
+const verifiedTokenCache = new Map<string, { uid: string; expiresAt: number }>();
+
+async function obterCertificadosFirebase(forceRefresh: boolean = false): Promise<Record<string, string>> {
+  const agora = Date.now();
+  if (!forceRefresh && certsCache.expiresAt > agora && Object.keys(certsCache.certs).length > 0) {
+    return certsCache.certs;
+  }
+  const resp = await fetch(GOOGLE_SECURETOKEN_CERTS_URL);
+  if (!resp.ok) {
+    if (Object.keys(certsCache.certs).length > 0) {
+      return certsCache.certs;
+    }
+    throw new Error(`Falha ao consultar chaves públicas do Firebase Auth (HTTP ${resp.status}).`);
+  }
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.max(60, parseInt(maxAgeMatch[1], 10)) : 3600;
+  const certs = (await resp.json()) as Record<string, string>;
+  certsCache = {
+    certs,
+    expiresAt: agora + maxAgeSec * 1000,
+  };
+  return certs;
+}
+
+function decodeBase64Url(segment: string): Buffer {
+  const base64 = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  return Buffer.from(padded, 'base64');
+}
+
+export async function verificarTokenFirebase(token: string): Promise<string> {
+  if (!token || typeof token !== 'string') {
+    throw new Error('Token de autenticação ausente.');
+  }
+  if (!FIREBASE_PROJECT_ID) {
+    throw new Error('Projeto Firebase não configurado no servidor.');
+  }
+
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const cached = verifiedTokenCache.get(tokenHash);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.uid;
+  }
+
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Formato de token inválido.');
+  }
+  const [headerB64, payloadB64, signatureB64] = parts;
+
+  let header: any;
+  let payload: any;
+  try {
+    header = JSON.parse(decodeBase64Url(headerB64).toString('utf-8'));
+    payload = JSON.parse(decodeBase64Url(payloadB64).toString('utf-8'));
+  } catch {
+    throw new Error('Não foi possível decodificar o token de autenticação.');
+  }
+
+  if (header?.alg !== 'RS256' || typeof header?.kid !== 'string' || !header.kid) {
+    throw new Error('Cabeçalho do token de autenticação inválido.');
+  }
+
+  const agoraSec = Math.floor(Date.now() / 1000);
+  if (payload?.aud !== FIREBASE_PROJECT_ID) {
+    throw new Error('Público (aud) do token inválido.');
+  }
+  if (payload?.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) {
+    throw new Error('Emissor (iss) do token inválido.');
+  }
+  if (typeof payload?.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 128) {
+    throw new Error('Identificador de usuário (sub) inválido.');
+  }
+  if (typeof payload?.exp !== 'number' || payload.exp <= agoraSec) {
+    throw new Error('Sessão expirada. Faça login novamente.');
+  }
+  if (typeof payload?.iat !== 'number' || payload.iat > agoraSec + 120) {
+    throw new Error('Timestamp de emissão (iat) inválido.');
+  }
+  if (typeof payload?.auth_time !== 'number' || payload.auth_time > agoraSec + 120) {
+    throw new Error('Timestamp de autenticação (auth_time) inválido.');
+  }
+
+  let certs = await obterCertificadosFirebase(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await obterCertificadosFirebase(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error('Chave pública de assinatura não reconhecida.');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const sigBuf = decodeBase64Url(signatureB64);
+  const assinaturaValida = verifier.verify(certPem, sigBuf);
+  if (!assinaturaValida) {
+    throw new Error('Assinatura do token de autenticação inválida.');
+  }
+
+  verifiedTokenCache.set(tokenHash, {
+    uid: payload.sub,
+    expiresAt: Math.min(payload.exp * 1000, Date.now() + 60_000),
+  });
+  if (verifiedTokenCache.size > 500) {
+    const firstKey = verifiedTokenCache.keys().next().value;
+    if (firstKey) verifiedTokenCache.delete(firstKey);
+  }
+
+  return payload.sub;
+}
+
+// Interface para o banco persistente por usuário
+export interface DatabaseSchema {
   empresas: Empresa[];
   empregados: Empregado[];
   rubricas: Rubrica[];
@@ -51,241 +194,149 @@ interface DatabaseSchema {
   auditoriaLogs: { id: string; dataHora: string; usuario: string; acao: string; detalhes: any }[];
 }
 
-function inicializarDB(): DatabaseSchema {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-  } catch (err) {
-    console.warn('Aviso ao criar diretório de dados:', err);
-  }
-
-  if (fs.existsSync(DB_FILE)) {
-    try {
-      const content = fs.readFileSync(DB_FILE, 'utf-8');
-      return JSON.parse(content);
-    } catch (err) {
-      console.error('Erro ao ler DB persistente, recriando:', err);
-    }
-  }
-
-  // Popula com dados iniciais e folhas pré-calculadas
-  const emp1 = EMPRESAS_INICIAIS[0];
-  const empregadosEmp1 = EMPREGADOS_INICIAIS.filter(e => e.empresaId === emp1.id && e.status !== 'em_admissao');
-
-  // Lançamentos variáveis de exemplo para 05/2026
-  const lancamentosExemplo: LancamentoVariavel[] = [
-    {
-      id: 'lanc-lucas-he',
-      empregadoId: 'emp-lucas',
-      competencia: '05/2026',
-      rubricaCodigo: '0101',
-      descricao: 'Horas Extras 50%',
-      referencia: 8,
-      unidadeReferencia: 'HORAS',
-      valor: 0,
-      origem: 'MOVIMENTACAO_EMPRESA',
-      observacao: 'Projeto de migração de nuvem aprovado pelo gestor',
-    },
-    {
-      id: 'lanc-lucas-comissao',
-      empregadoId: 'emp-lucas',
-      competencia: '05/2026',
-      rubricaCodigo: '0105',
-      descricao: 'Bônus de Entrega Técnica',
-      referencia: 1,
-      unidadeReferencia: 'VALOR',
-      valor: 1500.0,
-      origem: 'MANUAL',
-    },
-    {
-      id: 'lanc-carlos-vt',
-      empregadoId: 'emp-carlos',
-      competencia: '05/2026',
-      rubricaCodigo: '0101',
-      descricao: 'Horas Extras 50%',
-      referencia: 4,
-      unidadeReferencia: 'HORAS',
-      valor: 0,
-      origem: 'SISTEMA',
-    },
-  ];
-
-  // Gera folhas calculadas para 04/2026 (fechada) e 05/2026 (em conferência)
-  const folhasCalculadas: FolhaEmpregado[] = [];
-  
-  // Competência 04/2026 (Fechada)
-  for (const emp of empregadosEmp1) {
-    const folhaMesAnterior = processarFolhaEmpregado(emp, emp1, '04/2026', []);
-    folhaMesAnterior.statusPagamento = 'RECIBO_ASSINADO';
-    folhasCalculadas.push(folhaMesAnterior);
-  }
-
-  // Competência 05/2026 (Atual)
-  for (const emp of empregadosEmp1) {
-    const lancsEmp = lancamentosExemplo.filter(l => l.empregadoId === emp.id && l.competencia === '05/2026');
-    const folhaAtual = processarFolhaEmpregado(emp, emp1, '05/2026', lancsEmp);
-    folhasCalculadas.push(folhaAtual);
-  }
-
-  // Competência 09/2026 para Emplast (Mauro Henrique Costa Matos - Pró-Labore)
-  const empEmplast = EMPRESAS_INICIAIS.find(e => e.id === 'emp-emplast');
-  const empregadosEmplast = EMPREGADOS_INICIAIS.filter(e => e.empresaId === 'emp-emplast');
-  if (empEmplast && empregadosEmplast.length > 0) {
-    for (const emp of empregadosEmplast) {
-      const folha09 = processarFolhaEmpregado(emp, empEmplast, '09/2026', []);
-      folha09.dataEmissao = '2026-09-30';
-      folha09.statusPagamento = 'RECIBO_ASSINADO';
-      folhasCalculadas.push(folha09);
-    }
-  }
-
-  const initialDb: DatabaseSchema = {
-    empresas: EMPRESAS_INICIAIS,
-    empregados: EMPREGADOS_INICIAIS,
-    rubricas: RUBRICAS_SISTEMA,
-    lancamentos: lancamentosExemplo,
-    folhasCalculadas,
-    competenciasStatus: {
-      'emp-emplast_09/2026': {
-        id: 'comp-emplast-092026',
-        empresaId: 'emp-emplast',
-        competencia: '09/2026',
-        status: 'FECHADA',
-        totalEmpregadosAtivos: 1,
-        totalCalculados: 1,
-        totalProventos: 1621.0,
-        totalDescontos: 178.31,
-        totalLiquido: 1442.69,
-        totalEncargosEmpresa: 0,
-        totalFGTS: 0,
-        errosBloqueantes: [],
-        alertasRevisao: [],
-        historicoFechamento: {
-          fechadoPor: 'Departamento Fácil',
-          dataFechamento: '2026-09-30T18:00:00Z',
-        },
-      },
-      'emp-1_04/2026': {
-        id: 'comp-1-042026',
-        empresaId: 'emp-1',
-        competencia: '04/2026',
-        status: 'FECHADA',
-        totalEmpregadosAtivos: 4,
-        totalCalculados: 4,
-        totalProventos: 28900.0,
-        totalDescontos: 5210.45,
-        totalLiquido: 23689.55,
-        totalEncargosEmpresa: 2312.0,
-        totalFGTS: 2312.0,
-        errosBloqueantes: [],
-        alertasRevisao: [],
-        historicoFechamento: {
-          fechadoPor: 'Renata Albuquerque (DP)',
-          dataFechamento: '2026-05-02T18:00:00Z',
-        },
-      },
-      'emp-1_05/2026': {
-        id: 'comp-1-052026',
-        empresaId: 'emp-1',
-        competencia: '05/2026',
-        status: 'EM_CONFERENCIA',
-        totalEmpregadosAtivos: 4,
-        totalCalculados: 4,
-        totalProventos: 31250.0,
-        totalDescontos: 5680.12,
-        totalLiquido: 25569.88,
-        totalEncargosEmpresa: 2500.0,
-        totalFGTS: 2500.0,
-        errosBloqueantes: [],
-        alertasRevisao: [
-          'Lucas Gabriel teve acréscimo superior a 15% em relação ao mês anterior (Horas Extras e Bônus)',
-          'Beatriz Helena em gozo de férias atravessando maio e junho'
-        ],
-      },
-    },
-    ferias: PERIODOS_FERIAS_INICIAIS,
+export function criarWorkspaceVazio(): DatabaseSchema {
+  return {
+    empresas: [],
+    empregados: [],
+    rubricas: [...RUBRICAS_SISTEMA],
+    lancamentos: [],
+    folhasCalculadas: [],
+    competenciasStatus: {},
+    ferias: [],
     rescisoes: [],
-    documentos: [
-      {
-        id: 'doc-contrato-carlos',
-        empresaId: 'emp-1',
-        empregadoId: 'emp-carlos',
-        tipo: 'CONTRATO_EXPERIENCIA',
-        titulo: 'Contrato de Experiência (45+45 dias)',
-        conteudoHtml: 'Contrato individual de trabalho de experiência formalizado.',
-        dataEmissao: '2026-03-20',
-        status: 'RECIBO_ASSINADO',
-        dataAssinatura: '2026-03-20',
-        assinanteNome: 'Carlos Eduardo dos Santos',
-        versao: 1,
-      },
-    ],
-    afastamentos: [
-      {
-        id: 'afast-1',
-        empresaId: 'emp-1',
-        empregadoId: 'emp-mariana',
-        tipo: 'ATESTADO_MEDICO',
-        dataInicio: '2026-04-10',
-        previsaoRetorno: '2026-04-12',
-        dataRetornoEfetivo: '2026-04-13',
-        diasAfastamento: 3,
-        cid: 'J06.9 (Infecção aguda vias aéreas)',
-        medicoEmitente: 'Dra. Carolina Mendonça',
-        crm: '184920-SP',
-        impactoFolha: 'Abonado pela empresa (sem desconto em folha por ser até 15 dias)',
-        impactoFerias: 'Sem alteração no período aquisitivo (ausência inferior a 30 dias)',
-        status: 'ENCERRADO',
-      },
-    ],
-    agenda: AGENDA_INICIAL,
-    esocial: ESOCIAL_EVENTOS_INICIAIS,
-    movimentacoes: [
-      {
-        id: 'mov-1',
-        empresaId: 'emp-1',
-        competencia: '05/2026',
-        empregadoId: 'emp-lucas',
-        tipo: 'HORAS_EXTRAS',
-        descricao: '8 horas extras realizadas para implantação de contingência de datacenter',
-        quantidade: 8,
-        dataEvento: '2026-05-12',
-        enviadoPor: 'Gestão de Engenharia',
-        status: 'INTEGRADO_NA_FOLHA',
-        dataEnvio: '2026-05-14T10:00:00Z',
-      },
-    ],
-    importacoesRegistradas: ['import_folha_ponto_abril_2026.csv'],
-    auditoriaLogs: [
-      {
-        id: 'log-1',
-        dataHora: '2026-05-02T18:00:00Z',
-        usuario: 'Renata Albuquerque (DP)',
-        acao: 'FECHAMENTO_FOLHA',
-        detalhes: { empresaId: 'emp-1', competencia: '04/2026', totalLiquido: 23689.55 },
-      },
-    ],
+    documentos: [],
+    afastamentos: [],
+    agenda: [],
+    esocial: [],
+    movimentacoes: [],
+    importacoesRegistradas: [],
+    auditoriaLogs: [],
   };
-
-  try {
-    fs.writeFileSync(DB_FILE, JSON.stringify(initialDb, null, 2), 'utf-8');
-  } catch (err) {
-    console.warn('Aviso ao gravar DB inicial em disco (executando em memória):', err);
-  }
-  return initialDb;
 }
 
-let db = inicializarDB();
+function normalizarWorkspace(raw: any): DatabaseSchema {
+  const base = criarWorkspaceVazio();
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    empresas: Array.isArray(raw.empresas) ? raw.empresas : [],
+    empregados: Array.isArray(raw.empregados) ? raw.empregados : [],
+    rubricas: Array.isArray(raw.rubricas) && raw.rubricas.length > 0 ? raw.rubricas : base.rubricas,
+    lancamentos: Array.isArray(raw.lancamentos) ? raw.lancamentos : [],
+    folhasCalculadas: Array.isArray(raw.folhasCalculadas) ? raw.folhasCalculadas : [],
+    competenciasStatus:
+      raw.competenciasStatus && typeof raw.competenciasStatus === 'object' && !Array.isArray(raw.competenciasStatus)
+        ? raw.competenciasStatus
+        : {},
+    ferias: Array.isArray(raw.ferias) ? raw.ferias : [],
+    rescisoes: Array.isArray(raw.rescisoes) ? raw.rescisoes : [],
+    documentos: Array.isArray(raw.documentos) ? raw.documentos : [],
+    afastamentos: Array.isArray(raw.afastamentos) ? raw.afastamentos : [],
+    agenda: Array.isArray(raw.agenda) ? raw.agenda : [],
+    esocial: Array.isArray(raw.esocial) ? raw.esocial : [],
+    movimentacoes: Array.isArray(raw.movimentacoes) ? raw.movimentacoes : [],
+    importacoesRegistradas: Array.isArray(raw.importacoesRegistradas) ? raw.importacoesRegistradas : [],
+    auditoriaLogs: Array.isArray(raw.auditoriaLogs) ? raw.auditoriaLogs : [],
+  };
+}
+
+interface WorkspaceContext {
+  uid: string;
+  file: string;
+  db: DatabaseSchema;
+}
+
+const workspaceStorage = new AsyncLocalStorage<WorkspaceContext>();
+const workspacesCache = new Map<string, WorkspaceContext>();
+
+export function carregarWorkspaceUsuario(uid: string): WorkspaceContext {
+  const safeUid = String(uid || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (!safeUid) {
+    throw new Error('Identificador de usuário inválido.');
+  }
+
+  const existenteMem = workspacesCache.get(safeUid);
+  if (existenteMem) {
+    return existenteMem;
+  }
+
+  try {
+    if (!fs.existsSync(WORKSPACES_DIR)) {
+      fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
+    }
+  } catch (err) {
+    console.warn('Aviso ao criar diretório de workspaces:', err);
+  }
+
+  const resolvedFile = path.resolve(WORKSPACES_DIR, `${safeUid}.json`);
+  if (!resolvedFile.startsWith(WORKSPACES_DIR + path.sep)) {
+    throw new Error('Caminho de workspace inválido.');
+  }
+
+  let schema: DatabaseSchema;
+  if (fs.existsSync(resolvedFile)) {
+    try {
+      const content = fs.readFileSync(resolvedFile, 'utf-8');
+      schema = normalizarWorkspace(JSON.parse(content));
+    } catch (err) {
+      console.error(`Erro ao ler workspace do usuário ${safeUid}, recriando limpo:`, err);
+      schema = criarWorkspaceVazio();
+    }
+  } else {
+    // Primeiro acesso do usuário: inicia 100% zerado (sem empresas nem empregados)
+    schema = criarWorkspaceVazio();
+    try {
+      fs.writeFileSync(resolvedFile, JSON.stringify(schema, null, 2), 'utf-8');
+    } catch (err) {
+      console.warn('Aviso ao gravar workspace inicial vazio em disco:', err);
+    }
+  }
+
+  const ctx: WorkspaceContext = {
+    uid: safeUid,
+    file: resolvedFile,
+    db: schema,
+  };
+  workspacesCache.set(safeUid, ctx);
+  return ctx;
+}
+
+const fallbackWorkspace = criarWorkspaceVazio();
+
+function getActiveDb(): DatabaseSchema {
+  return workspaceStorage.getStore()?.db || fallbackWorkspace;
+}
+
+const db: DatabaseSchema = new Proxy(fallbackWorkspace, {
+  get(_target, prop, receiver) {
+    return Reflect.get(getActiveDb(), prop, receiver);
+  },
+  set(_target, prop, value, receiver) {
+    return Reflect.set(getActiveDb(), prop, value, receiver);
+  },
+  deleteProperty(_target, prop) {
+    return Reflect.deleteProperty(getActiveDb(), prop);
+  },
+  has(_target, prop) {
+    return Reflect.has(getActiveDb(), prop);
+  },
+  ownKeys() {
+    return Reflect.ownKeys(getActiveDb());
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    return Reflect.getOwnPropertyDescriptor(getActiveDb(), prop);
+  },
+});
 
 function salvarDB() {
+  const ctx = workspaceStorage.getStore();
+  if (!ctx) return;
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(WORKSPACES_DIR)) {
+      fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
     }
-    fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf-8');
+    fs.writeFileSync(ctx.file, JSON.stringify(ctx.db, null, 2), 'utf-8');
   } catch (err) {
-    console.warn('Aviso ao salvar DB em disco:', err);
+    console.warn('Aviso ao salvar workspace do usuário em disco:', err);
   }
 }
 
@@ -440,6 +491,37 @@ app.use((req, res, next) => {
   // API Routes
   app.get('/api/status', (_req, res) => {
     res.json({ ok: true, version: '1.0.0', time: new Date().toISOString() });
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, version: '1.0.0', time: new Date().toISOString() });
+  });
+
+  // Middleware de autenticação e isolamento de workspace por usuário Firebase
+  app.use('/api', async (req, res, next) => {
+    if (
+      req.path === '/status' ||
+      req.path === '/health' ||
+      req.path.startsWith('/cnpj/')
+    ) {
+      return next();
+    }
+
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return res.status(401).json({ error: 'Autenticação necessária para acessar sua conta.' });
+    }
+
+    try {
+      const uid = await verificarTokenFirebase(token);
+      const ctx = carregarWorkspaceUsuario(uid);
+      return workspaceStorage.run(ctx, () => next());
+    } catch (err: any) {
+      return res.status(401).json({
+        error: err?.message || 'Sessão inválida ou expirada. Faça login novamente.',
+      });
+    }
   });
 
   // Empresas: Listagem
@@ -976,8 +1058,10 @@ app.use((req, res, next) => {
         errosBloqueantes: [],
         alertasRevisao: [],
       };
-      db.competenciasStatus[compKey] = compStatus;
-      salvarDB();
+      if (empresaId && db.empresas.some(e => e.id === empresaId)) {
+        db.competenciasStatus[compKey] = compStatus;
+        salvarDB();
+      }
     }
 
     res.json({ competencia: compStatus, folhas });

@@ -1,4 +1,5 @@
 import { FolhaEmpregado } from '../types/dp';
+import { auth } from '../firebase';
 
 export interface Parametro13Empregado {
   avos: number;
@@ -38,10 +39,19 @@ export interface Situacao13EmpregadoAno {
 
 export const STORAGE_KEY_13 = 'df_13_salario_v1';
 
+function getScopedStorageKey13(): string {
+  try {
+    const uid = auth.currentUser?.uid;
+    return uid ? `${STORAGE_KEY_13}__${uid.replace(/[^a-zA-Z0-9_-]/g, '_')}` : `${STORAGE_KEY_13}__anon`;
+  } catch {
+    return `${STORAGE_KEY_13}__anon`;
+  }
+}
+
 export function carregarStore13(): Record<string, Estado13AnoEmpresa> {
   try {
     if (typeof window === 'undefined') return {};
-    const raw = localStorage.getItem(STORAGE_KEY_13);
+    const raw = localStorage.getItem(getScopedStorageKey13());
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -53,7 +63,7 @@ export function carregarStore13(): Record<string, Estado13AnoEmpresa> {
 export function salvarStore13(store: Record<string, Estado13AnoEmpresa>): void {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY_13, JSON.stringify(store));
+      localStorage.setItem(getScopedStorageKey13(), JSON.stringify(store));
     }
   } catch {
     // ignore storage quota errors

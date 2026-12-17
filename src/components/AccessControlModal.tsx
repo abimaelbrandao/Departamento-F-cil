@@ -21,8 +21,18 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
+import { auth } from '../firebase';
 
 export const ACCESS_CONFIG_STORAGE_KEY = 'df_access_config_v1';
+
+function getScopedAccessStorageKey(): string {
+  try {
+    const uid = auth.currentUser?.uid;
+    return uid ? `${ACCESS_CONFIG_STORAGE_KEY}__${uid.replace(/[^a-zA-Z0-9_-]/g, '_')}` : `${ACCESS_CONFIG_STORAGE_KEY}__anon`;
+  } catch {
+    return `${ACCESS_CONFIG_STORAGE_KEY}__anon`;
+  }
+}
 
 export const CONFIGURACAO_ACESSO_PADRAO: ConfiguracaoAcessoSistema = {
   operadorNome: 'Operador de DP',
@@ -105,7 +115,7 @@ export const CONFIGURACAO_ACESSO_PADRAO: ConfiguracaoAcessoSistema = {
 
 export function carregarConfiguracaoAcesso(): ConfiguracaoAcessoSistema {
   try {
-    const raw = localStorage.getItem(ACCESS_CONFIG_STORAGE_KEY);
+    const raw = localStorage.getItem(getScopedAccessStorageKey());
     if (!raw) return structuredClone(CONFIGURACAO_ACESSO_PADRAO);
     const parsed = JSON.parse(raw) as Partial<ConfiguracaoAcessoSistema>;
     return {
@@ -157,7 +167,7 @@ export function carregarConfiguracaoAcesso(): ConfiguracaoAcessoSistema {
 
 export function salvarConfiguracaoAcesso(config: ConfiguracaoAcessoSistema) {
   try {
-    localStorage.setItem(ACCESS_CONFIG_STORAGE_KEY, JSON.stringify(config));
+    localStorage.setItem(getScopedAccessStorageKey(), JSON.stringify(config));
   } catch {
     // Ignorar falha de armazenamento local em ambiente restrito
   }
