@@ -1,0 +1,68 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil de acesso e metadados do usuário autenticado no Departamento Fácil.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único do usuário no Firebase Authentication."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nome completo ou de exibição do operador."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Endereço de e-mail vinculado à conta, quando aplicável."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Número de telefone celular em formato E.164, quando aplicável."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "URL da foto de perfil fornecida pelo provedor."
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["google.com", "password", "phone"],
+          "description": "Provedor de autenticação principal utilizado pelo usuário."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["operador"],
+          "description": "Papel padrão atribuído no cadastro."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp da última atualização gerado pelo servidor."
+        }
+      },
+      "required": ["uid", "displayName", "authProvider", "role", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Documentos de perfil privado de cada usuário autenticado (PII restrita exclusivamente ao próprio titular)."
+    }
+  }
+}
