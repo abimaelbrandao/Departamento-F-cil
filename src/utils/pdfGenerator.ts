@@ -2752,7 +2752,7 @@ export function gerarListagemFinal13PDF(
   competencia: string,
   folhas: FolhaEmpregado[],
   empregados: Empregado[],
-  options?: { returnBlobUrl?: boolean }
+  options?: { returnBlobUrl?: boolean; ehParcelaUnica?: boolean }
 ): string | void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
   const pageWidth = 215.9;
@@ -2761,6 +2761,7 @@ export function gerarListagemFinal13PDF(
   const marginRight = 10;
   const dataEmissao = formatarData(new Date().toISOString().split('T')[0]);
   const cnpjFormatado = formatarCNPJ(empresa.cnpj);
+  const isParcelaUnica = Boolean(options?.ehParcelaUnica || (folhas.length > 0 && folhas.every(f => f.tipoFolha === '13_INTEGRAL')));
 
   const desenharCabecalho = (pageNumber: number) => {
     doc.setDrawColor(0, 0, 0);
@@ -2769,7 +2770,11 @@ export function gerarListagemFinal13PDF(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.setTextColor(0, 0, 0);
-    doc.text('Listagem de Pagamento do 13º Salário', marginLeft, 13.5);
+    doc.text(
+      isParcelaUnica ? 'Listagem de Pagamento do 13º Salário - Parcela Única' : 'Listagem de Pagamento do 13º Salário',
+      marginLeft,
+      13.5
+    );
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
@@ -2995,7 +3000,7 @@ export function gerarListagemFinal13PDF(
   doc.setFontSize(7.5);
   doc.text('Fim', pageWidth - marginRight - 0.4, pageHeight - 12, { align: 'right' });
 
-  const fileName = `Folha_13_Final_${competencia.replace('/', '-')}_${empresa.nomeFantasia || 'Empresa'}.pdf`;
+  const fileName = `${isParcelaUnica ? 'Folha_13_Parcela_Unica' : 'Folha_13_Final'}_${competencia.replace('/', '-')}_${empresa.nomeFantasia || 'Empresa'}.pdf`;
   if (options?.returnBlobUrl) {
     return doc.output('bloburl').toString();
   } else {
@@ -3004,7 +3009,7 @@ export function gerarListagemFinal13PDF(
 }
 
 /**
- * 13º SALÁRIO — MODELO 4: RECIBO DE PAGAMENTO DO 13º SALÁRIO (PARCELA FINAL)
+ * 13º SALÁRIO — MODELO 4: RECIBO DE PAGAMENTO DO 13º SALÁRIO (PARCELA FINAL OU PARCELA ÚNICA)
  * Modelo de referência: "RECIBO DE PAGAMENTO 13° 2025 - FINAL.pdf"
  * Papel A4 Retrato (2 recibos por página A4 em lote: superior Y=10 e inferior Y=154).
  */
@@ -3012,11 +3017,14 @@ export function gerarReciboFinal13PDF(
   folhasOuFolha: FolhaEmpregado | FolhaEmpregado[],
   empresa: Empresa,
   empregadosOuEmpregado: Empregado | Empregado[],
-  options?: { returnBlobUrl?: boolean }
+  options?: { returnBlobUrl?: boolean; ehParcelaUnica?: boolean }
 ): string | void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const listaFolhas = Array.isArray(folhasOuFolha) ? folhasOuFolha : [folhasOuFolha];
   const listaEmps = Array.isArray(empregadosOuEmpregado) ? empregadosOuEmpregado : [empregadosOuEmpregado];
+  const isParcelaUnica = Boolean(
+    options?.ehParcelaUnica || (listaFolhas.length > 0 && listaFolhas.every(f => f.tipoFolha === '13_INTEGRAL'))
+  );
 
   for (let i = 0; i < listaFolhas.length; i++) {
     const slotNaPagina = i % 2;
@@ -3030,7 +3038,7 @@ export function gerarReciboFinal13PDF(
 
     desenharReciboPagamentoNaPagina(doc, folha, empresa, emp, {
       startY: slotNaPagina === 0 ? 10 : 154,
-      subtitulo: '( 13º Salário )',
+      subtitulo: isParcelaUnica || folha.tipoFolha === '13_INTEGRAL' ? '( 13º Salário - Parcela Única )' : '( 13º Salário )',
       competenciaOverride: anoCompetencia,
       ocultarINSSSeZero: false,
       hCorpoVerbas: 60,
@@ -3040,7 +3048,7 @@ export function gerarReciboFinal13PDF(
 
   const sufixo = listaFolhas.length === 1 ? `${listaFolhas[0].matricula}_${listaFolhas[0].nomeEmpregado.replace(/\s+/g, '_')}` : 'Lote';
   const anoNome = String(listaFolhas[0]?.competencia || '2026').split('/').pop();
-  const fileName = `Recibo_13_Final_${anoNome}_${sufixo}.pdf`;
+  const fileName = `${isParcelaUnica ? 'Recibo_13_Parcela_Unica' : 'Recibo_13_Final'}_${anoNome}_${sufixo}.pdf`;
 
   if (options?.returnBlobUrl) {
     return doc.output('bloburl').toString();

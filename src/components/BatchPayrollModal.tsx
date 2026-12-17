@@ -45,7 +45,7 @@ const MESES = [
   { valor: '12', label: '12 - Dezembro' },
 ];
 
-type TipoFolhaOpcao = 'MENSAL' | 'ADIANTAMENTO' | '13_PRIMEIRA_PARCELA' | '13_SEGUNDA_PARCELA';
+type TipoFolhaOpcao = 'MENSAL' | 'ADIANTAMENTO' | '13_PRIMEIRA_PARCELA' | '13_SEGUNDA_PARCELA' | '13_INTEGRAL';
 
 function parseComp(comp: string): { mes: number; ano: number } | null {
   const match = String(comp || '').trim().match(/^(\d{2})\/(\d{4})$/);
@@ -449,6 +449,7 @@ export const BatchPayrollModal: React.FC<Props> = ({
                 <option value="ADIANTAMENTO">Adiantamento Quinzenal (Sem INSS/FGTS)</option>
                 <option value="13_PRIMEIRA_PARCELA">13º Salário — 1ª Parcela (50% sem descontos)</option>
                 <option value="13_SEGUNDA_PARCELA">13º Salário — 2ª Parcela (Quitação com INSS/IRRF)</option>
+                <option value="13_INTEGRAL">13º Salário — Parcela Única (Integral c/ INSS/IRRF)</option>
               </select>
             </div>
 

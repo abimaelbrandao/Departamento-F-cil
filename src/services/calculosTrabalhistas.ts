@@ -781,13 +781,15 @@ export function processarFolhaEmpregado(
       provento: valor13Integral,
       desconto: 0,
       memoriaCalculo: {
-        titulo: `13º Salário (${avos}/12 avos — Parcela Final / Quitação)`,
+        titulo: `13º Salário (${avos}/12 avos — ${tipoFolha === '13_INTEGRAL' ? 'Parcela Única / Integral' : 'Parcela Final / Quitação'})`,
         formula: `Remuneração Base × (${avos} ÷ 12 avos)`,
         passoAPasso: [
           `Salário Base: R$ ${salarioBase.toFixed(2)}${adicionalPeric + adicionalInsalub > 0 ? ` + Adicionais fixos: R$ ${(adicionalPeric + adicionalInsalub).toFixed(2)}` : ''}${mediasVariaveis > 0 ? ` + Médias variáveis: R$ ${mediasVariaveis.toFixed(2)}` : ''}`,
           `Proporcionalidade adquirida em ${anoReferencia}: ${avos}/12 avos`,
           `Valor bruto do 13º Salário: R$ ${remuneracaoBase13.toFixed(2)} × (${avos}/12) = R$ ${valor13Integral.toFixed(2)}`,
-          `Tributação de INSS e IRRF ocorre integralmente em separado sobre o total bruto do 13º Salário (prazo até 20/dez).`
+          tipoFolha === '13_INTEGRAL'
+            ? `Parcela única paga integralmente (sem desconto da 1ª parcela), com tributação exclusiva de INSS e IRRF sobre o total bruto do 13º.`
+            : `Tributação de INSS e IRRF ocorre integralmente em separado sobre o total bruto do 13º Salário (prazo até 20/dez).`
         ],
         baseCalculo: remuneracaoBase13,
         aliquotasOuFatores: { avos: `${avos}/12`, mediasVariaveis },

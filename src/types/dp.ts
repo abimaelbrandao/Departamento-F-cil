@@ -463,12 +463,18 @@ export type MotivoRescisao =
   | 'TERMINO_CONTRATO_EXPERIENCIA'
   | 'RESCISAO_ANTECIPADA_EXPERIENCIA';
 
+export type Status13NaRescisao = 'NAO_PAGO' | 'ADIANTAMENTO_PAGO' | 'INTEGRAL_PAGO';
+
 export interface OpcoesRescisao {
   // Controle de Férias Devidas na Rescisão
   diasFeriasVencidasOverride?: number | null;
   incluirDobraFerias?: boolean;
   incluirFeriasProporcionais?: boolean;
   incluirFeriasAvisoPrevio?: boolean;
+  // Controle do 13º Salário já calculado/pago antes da rescisão
+  status13NaRescisao?: Status13NaRescisao;
+  avos13JaPagos?: number | null;
+  incluir13SobreAvisoSeIntegralPago?: boolean;
   // Controle de Descontos na Rescisão ("descontar ou não valores")
   aplicarDescontos?: boolean;
   descontarINSS?: boolean;
@@ -503,6 +509,9 @@ export interface RescisaoSimulada {
   valorAvisoPrevio: number;
   decimoTerceiroProporcional: number;
   decimoTerceiroIndenizado: number;
+  status13NaRescisao?: Status13NaRescisao;
+  avos13JaPagos?: number;
+  avosDecimoTerceiroOriginais?: number;
   feriasVencidasComTerco: number;
   feriasProporcionaisComTerco: number;
   feriasProporcionaisBase?: number;

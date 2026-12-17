@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Empregado, Empresa, RescisaoSimulada, MotivoRescisao, PeriodoFerias, OpcoesRescisao } from '../types/dp';
+import { Empregado, Empresa, RescisaoSimulada, MotivoRescisao, PeriodoFerias, OpcoesRescisao, Status13NaRescisao } from '../types/dp';
 import { api } from '../services/api';
 import { calcularRescisaoCompleta } from '../services/calculosFeriasRescisao';
+import { consultarSituacao13EmpregadoAno, Situacao13EmpregadoAno } from '../utils/decimoTerceiroStore';
 import { formatarMoeda, formatarData } from '../utils/formatters';
 import { gerarTRCTeHomologacaoPDF } from '../utils/pdfGenerator';
 import { PDFPreviewModal } from './PDFPreviewModal';
@@ -18,6 +19,7 @@ import {
   SlidersHorizontal,
   Ban,
   Landmark,
+  Gift,
 } from 'lucide-react';
 
 interface Props {
@@ -48,6 +50,12 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
   const [incluirDobraFerias, setIncluirDobraFerias] = useState<boolean>(true);
   const [incluirFeriasProporcionais, setIncluirFeriasProporcionais] = useState<boolean>(true);
   const [incluirFeriasAvisoPrevio, setIncluirFeriasAvisoPrevio] = useState<boolean>(true);
+
+  // Controles de 13º Salário (Não Pago vs Adiantamento Pago vs Parcela Única / Final Paga)
+  const [status13NaRescisao, setStatus13NaRescisao] = useState<Status13NaRescisao>('NAO_PAGO');
+  const [avos13JaPagos, setAvos13JaPagos] = useState<number | null>(null);
+  const [incluir13SobreAvisoSeIntegralPago, setIncluir13SobreAvisoSeIntegralPago] = useState<boolean>(true);
+  const [situacao13, setSituacao13] = useState<Situacao13EmpregadoAno | null>(null);
 
   // Controles de Descontos na Rescisão ("descontar ou não valores")
   const [aplicarDescontos, setAplicarDescontos] = useState<boolean>(true);
@@ -88,6 +96,8 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
   const [confirmandoDialogo, setConfirmandoDialogo] = useState<false | 'CONFIRMAR' | 'CANCELAR'>(false);
   const [motivoCancelamento, setMotivoCancelamento] = useState('');
 
+  const anoDesligamentoAtual = Number((dataDesligamento || '').split('-')[0]) || new Date().getFullYear();
+
   useEffect(() => {
     if (isOpen && empregado) {
       setConfirmandoDialogo(false);
@@ -102,8 +112,6 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
       setDescontarIRRF(true);
       setDescontarAvisoPrevio(true);
       setDescontarAdiantamento(true);
-      setDescontarAdiantamento13(false);
-      setAdiantamento13Pago(0);
       setDescontarPensao(true);
       setDescontarFaltas(false);
       setFaltasDiasDesconto(0);
@@ -126,6 +134,33 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
     }
   }, [isOpen, empregado?.id, empresa?.id]);
 
+  // Carrega situação real de pagamento do 13º no exercício do desligamento
+  useEffect(() => {
+    if (!isOpen || !empregado || !empresa?.id) return;
+    const dataEfetiva = empregado.dataDesligamento || dataDesligamento;
+    const anoRef = Number((dataEfetiva || '').split('-')[0]) || anoDesligamentoAtual;
+    const sit = consultarSituacao13EmpregadoAno(empresa.id, anoRef, empregado.id);
+    setSituacao13(sit);
+    setIncluir13SobreAvisoSeIntegralPago(true);
+
+    if (sit.integralOuFinalPago) {
+      setStatus13NaRescisao('INTEGRAL_PAGO');
+      setDescontarAdiantamento13(false);
+      setAdiantamento13Pago(0);
+      setAvos13JaPagos(sit.avosPagosIntegral || null);
+    } else if (sit.primeiraParcelaPaga) {
+      setStatus13NaRescisao('ADIANTAMENTO_PAGO');
+      setDescontarAdiantamento13(true);
+      setAdiantamento13Pago(sit.valorPrimeiraParcela);
+      setAvos13JaPagos(null);
+    } else {
+      setStatus13NaRescisao('NAO_PAGO');
+      setDescontarAdiantamento13(false);
+      setAdiantamento13Pago(0);
+      setAvos13JaPagos(null);
+    }
+  }, [isOpen, empregado?.id, empresa?.id, anoDesligamentoAtual]);
+
   const feriasEfetivas = (periodosFerias && periodosFerias.length > 0 ? periodosFerias : feriasCarregadas)
     .filter(f => f.empregadoId === empregado?.id);
 
@@ -134,6 +169,9 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
     incluirDobraFerias,
     incluirFeriasProporcionais,
     incluirFeriasAvisoPrevio,
+    status13NaRescisao,
+    avos13JaPagos,
+    incluir13SobreAvisoSeIntegralPago,
     aplicarDescontos,
     descontarINSS,
     descontarIRRF,
@@ -168,6 +206,9 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
     incluirDobraFerias,
     incluirFeriasProporcionais,
     incluirFeriasAvisoPrevio,
+    status13NaRescisao,
+    avos13JaPagos,
+    incluir13SobreAvisoSeIntegralPago,
     aplicarDescontos,
     descontarINSS,
     descontarIRRF,
@@ -683,6 +724,209 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                 </div>
               </div>
 
+              {/* BLOCO DEDICADO: CONTROLE DO 13º SALÁRIO (FOI PAGO OU NÃO NA RESCISÃO) */}
+              {motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' && empregado.vinculo !== 'ESTAGIO' && (
+                <div className="p-4 bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/70 rounded-xl space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 rounded-lg">
+                        <Gift className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-950 dark:text-emerald-200">
+                          13º Salário {anoDesligamentoAtual} — Informe se Já Foi Pago ou Não
+                        </h3>
+                        <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                          Evita pagamento duplicado caso o 13º (1ª parcela, parcela final ou parcela única) já tenha sido quitado antes da rescisão.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-left sm:text-right shrink-0 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                      <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 block">
+                        13º Devido na Rescisão ({simulacao.avosDecimoTerceiro ?? 0}/12 avos)
+                      </span>
+                      <span className="text-sm font-black text-emerald-700 dark:text-emerald-400 font-mono">
+                        {formatarMoeda((simulacao.decimoTerceiroProporcional || 0) + (simulacao.decimoTerceiroIndenizado || 0))}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Resumo do que existe calculado no módulo de 13º para o ano */}
+                  {situacao13?.temCalculo && (
+                    <div className="p-2.5 bg-white/90 dark:bg-slate-900/80 rounded-lg border border-emerald-200/80 dark:border-emerald-900/60 text-[11px] space-y-1.5">
+                      <div className="font-bold text-slate-700 dark:text-slate-200">
+                        Registros encontrados no módulo de 13º Salário ({situacao13.ano}):
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {situacao13.primeiraParcelaCalculada && (
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-semibold ${
+                            situacao13.primeiraParcelaPaga
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                          }`}>
+                            1ª Parcela (50%): {formatarMoeda(situacao13.valorPrimeiraParcela)} ·{' '}
+                            {situacao13.primeiraParcelaPaga ? 'Pago' : 'Calculado (Não Pago)'}
+                          </span>
+                        )}
+                        {situacao13.parcelaFinalCalculada && (
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-semibold ${
+                            situacao13.parcelaFinalPaga
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                          }`}>
+                            Parcela Final: {formatarMoeda(situacao13.valorParcelaFinalLiquido)} ·{' '}
+                            {situacao13.parcelaFinalPaga ? 'Pago' : 'Calculado (Não Pago)'}
+                          </span>
+                        )}
+                        {situacao13.parcelaUnicaCalculada && (
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-semibold ${
+                            situacao13.parcelaUnicaPaga
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                          }`}>
+                            Parcela Única: {formatarMoeda(situacao13.valorParcelaUnicaLiquido)} ·{' '}
+                            {situacao13.parcelaUnicaPaga ? 'Pago' : 'Calculado (Não Pago)'}
+                          </span>
+                        )}
+                      </div>
+                      {!situacao13.integralOuFinalPago && !situacao13.primeiraParcelaPaga && (
+                        <p className="text-[10px] text-amber-700 dark:text-amber-300">
+                          Os cálculos acima estão marcados como <strong>Não Pagos</strong> no módulo de 13º Salário, portanto o 13º proporcional continua devido na rescisão (se já pagou fora do sistema, selecione abaixo).
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Seletor das 3 situações */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatus13NaRescisao('NAO_PAGO');
+                        setDescontarAdiantamento13(false);
+                      }}
+                      className={`p-2.5 rounded-lg border text-left transition-all ${
+                        status13NaRescisao === 'NAO_PAGO'
+                          ? 'bg-white dark:bg-slate-900 border-emerald-500 ring-2 ring-emerald-500/20 shadow-xs'
+                          : 'bg-white/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 hover:border-emerald-300'
+                      }`}
+                    >
+                      <div className="font-bold text-slate-900 dark:text-slate-100">Não Foi Pago</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Paga o 13º proporcional integralmente ({simulacao.avosDecimoTerceiroOriginais ?? 0}/12 avos) na rescisão.
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatus13NaRescisao('ADIANTAMENTO_PAGO');
+                        setDescontarAdiantamento13(true);
+                        if (!adiantamento13Pago || adiantamento13Pago <= 0) {
+                          const sugestao =
+                            situacao13?.valorPrimeiraParcela && situacao13.valorPrimeiraParcela > 0
+                              ? situacao13.valorPrimeiraParcela
+                              : Math.round(((empregado.salarioBase / 12) * (simulacao.avosDecimoTerceiroOriginais || 12) * 0.5) * 100) / 100;
+                          setAdiantamento13Pago(sugestao);
+                        }
+                      }}
+                      className={`p-2.5 rounded-lg border text-left transition-all ${
+                        status13NaRescisao === 'ADIANTAMENTO_PAGO'
+                          ? 'bg-white dark:bg-slate-900 border-amber-500 ring-2 ring-amber-500/20 shadow-xs'
+                          : 'bg-white/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 hover:border-amber-300'
+                      }`}
+                    >
+                      <div className="font-bold text-slate-900 dark:text-slate-100">1ª Parcela (50%) Já Paga</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Paga os avos totais e deduz o adiantamento pago nos descontos da rescisão.
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatus13NaRescisao('INTEGRAL_PAGO');
+                        setDescontarAdiantamento13(false);
+                        setAdiantamento13Pago(0);
+                      }}
+                      className={`p-2.5 rounded-lg border text-left transition-all ${
+                        status13NaRescisao === 'INTEGRAL_PAGO'
+                          ? 'bg-white dark:bg-slate-900 border-indigo-500 ring-2 ring-indigo-500/20 shadow-xs'
+                          : 'bg-white/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                      }`}
+                    >
+                      <div className="font-bold text-slate-900 dark:text-slate-100">Parcela Única / Final Já Paga</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Não lança o 13º proporcional já quitado (ou calcula apenas eventual diferença de avos).
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* Controles específicos quando 1ª Parcela ou Integral Já Pago */}
+                  {status13NaRescisao === 'ADIANTAMENTO_PAGO' && (
+                    <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        Valor do adiantamento de 13º já pago ao trabalhador (R$):
+                      </span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        value={adiantamento13Pago || ''}
+                        onChange={e => setAdiantamento13Pago(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-36 text-right font-mono font-bold border border-slate-300 dark:border-slate-600 rounded-lg px-2.5 py-1 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  )}
+
+                  {status13NaRescisao === 'INTEGRAL_PAGO' && (
+                    <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-indigo-200 dark:border-indigo-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">
+                          Avos do 13º já quitados:
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={simulacao.avosDecimoTerceiroOriginais ?? 12}
+                          value={avos13JaPagos !== null ? avos13JaPagos : (simulacao.avosDecimoTerceiroOriginais ?? 0)}
+                          onChange={e =>
+                            setAvos13JaPagos(
+                              Math.max(0, Math.min(simulacao.avosDecimoTerceiroOriginais ?? 12, Number(e.target.value) || 0))
+                            )
+                          }
+                          className="w-16 text-center font-mono font-bold border border-slate-300 dark:border-slate-600 rounded-lg px-2 py-1 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                        />
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          de {simulacao.avosDecimoTerceiroOriginais ?? 0} avos ({simulacao.avosDecimoTerceiro ?? 0} restante(s) na rescisão)
+                        </span>
+                        {avos13JaPagos !== null && (
+                          <button
+                            type="button"
+                            onClick={() => setAvos13JaPagos(null)}
+                            className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold"
+                          >
+                            Quitar todos ({simulacao.avosDecimoTerceiroOriginais ?? 0}/12)
+                          </button>
+                        )}
+                      </div>
+
+                      {tipoAviso === 'INDENIZADO' && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-700 dark:text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={incluir13SobreAvisoSeIntegralPago}
+                            onChange={e => setIncluir13SobreAvisoSeIntegralPago(e.target.checked)}
+                            className="rounded text-indigo-600"
+                          />
+                          <span>Manter 13º s/ Aviso Indenizado</span>
+                        </label>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* BLOCO DEDICADO: FGTS DA ADMISSÃO ATÉ A DEMISSÃO & RESCISÃO POR FORA */}
               {(() => {
                 const totalFGTSPeriodo = simulacao.demonstrativoFGTS?.totalCalculado || 0;
@@ -953,8 +1197,17 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                         <span className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
                           <input
                             type="checkbox"
-                            checked={descontarAdiantamento13}
-                            onChange={e => setDescontarAdiantamento13(e.target.checked)}
+                            checked={descontarAdiantamento13 && status13NaRescisao === 'ADIANTAMENTO_PAGO'}
+                            disabled={status13NaRescisao === 'INTEGRAL_PAGO'}
+                            onChange={e => {
+                              const marcado = e.target.checked;
+                              setDescontarAdiantamento13(marcado);
+                              if (marcado) {
+                                setStatus13NaRescisao('ADIANTAMENTO_PAGO');
+                              } else if (status13NaRescisao === 'ADIANTAMENTO_PAGO') {
+                                setStatus13NaRescisao('NAO_PAGO');
+                              }
+                            }}
                             className="rounded text-rose-600"
                           />
                           Descontar Adiant. 13º Pago
@@ -963,16 +1216,22 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                           {formatarMoeda(simulacao.descontos.adiantamento13Pago || 0)}
                         </span>
                       </label>
-                      {descontarAdiantamento13 && (
-                        <input
-                          type="number"
-                          step="0.01"
-                          min={0}
-                          value={adiantamento13Pago || ''}
-                          onChange={e => setAdiantamento13Pago(Math.max(0, Number(e.target.value) || 0))}
-                          placeholder="Valor já adiantado de 13º (R$)"
-                          className="w-full text-xs font-mono border border-slate-300 dark:border-slate-600 rounded px-2 py-1 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                        />
+                      {status13NaRescisao === 'INTEGRAL_PAGO' ? (
+                        <span className="block text-[10px] text-indigo-700 dark:text-indigo-300 font-medium">
+                          13º marcado como quitado integralmente (sem desconto de adiantamento).
+                        </span>
+                      ) : (
+                        descontarAdiantamento13 && (
+                          <input
+                            type="number"
+                            step="0.01"
+                            min={0}
+                            value={adiantamento13Pago || ''}
+                            onChange={e => setAdiantamento13Pago(Math.max(0, Number(e.target.value) || 0))}
+                            placeholder="Valor já adiantado de 13º (R$)"
+                            className="w-full text-xs font-mono border border-slate-300 dark:border-slate-600 rounded px-2 py-1 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                          />
+                        )
                       )}
                     </div>
 
@@ -1071,7 +1330,7 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                         <td className="py-2 px-3 text-right">-</td>
                       </tr>
                     )}
-                    {simulacao.decimoTerceiroProporcional > 0 && (
+                    {simulacao.decimoTerceiroProporcional > 0 ? (
                       <tr>
                         <td className="py-2 px-3 font-medium">13º Salário Proporcional</td>
                         <td className="py-2 px-3 font-mono">{simulacao.avosDecimoTerceiro ?? 0}/12 avos</td>
@@ -1079,6 +1338,19 @@ export const TerminationSimulatorModal: React.FC<Props> = ({
                         <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">{formatarMoeda(simulacao.decimoTerceiroProporcional)}</td>
                         <td className="py-2 px-3 text-right">-</td>
                       </tr>
+                    ) : (
+                      simulacao.status13NaRescisao === 'INTEGRAL_PAGO' &&
+                      motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' && (
+                        <tr className="bg-indigo-50/40 dark:bg-indigo-950/20 text-slate-600 dark:text-slate-400">
+                          <td className="py-2 px-3 font-medium">13º Salário Proporcional (Quitado Integralmente)</td>
+                          <td className="py-2 px-3 font-mono">
+                            {simulacao.avos13JaPagos ?? simulacao.avosDecimoTerceiroOriginais ?? 0}/{simulacao.avosDecimoTerceiroOriginais ?? 0} avos já pagos
+                          </td>
+                          <td className="py-2 px-3">Pago em Parcela Única / Final</td>
+                          <td className="py-2 px-3 text-right font-semibold">R$ 0,00</td>
+                          <td className="py-2 px-3 text-right">-</td>
+                        </tr>
+                      )
                     )}
                     {simulacao.decimoTerceiroIndenizado > 0 && (
                       <tr>

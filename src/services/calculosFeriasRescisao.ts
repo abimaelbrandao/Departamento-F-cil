@@ -441,15 +441,41 @@ export function calcularRescisaoCompleta(
       ? Math.floor(diasAvisoIndenizado / 30) + ((diasAvisoIndenizado % 30) >= 15 ? 1 : 0)
       : 0;
 
+  const avos13Originais = motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' && !ehEstagio ? avos13 : 0;
+
+  // Define situação do 13º na rescisão (Não Pago, 1ª Parcela Paga ou Parcela Única / Final Paga)
+  const status13NaRescisao =
+    opcoes.status13NaRescisao ||
+    (opcoes.descontarAdiantamento13 && Number(opcoes.adiantamento13Pago || 0) > 0
+      ? 'ADIANTAMENTO_PAGO'
+      : 'NAO_PAGO');
+
+  let avos13JaPagos = 0;
+  let avos13Efetivos = avos13Originais;
   let decimoTerceiroProporcional = 0;
   let decimoTerceiroIndenizado = 0;
 
-  if (motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR') {
-    decimoTerceiroProporcional = Math.round(((salarioBase / 12) * avos13) * 100) / 100;
+  if (motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' && !ehEstagio) {
+    if (status13NaRescisao === 'INTEGRAL_PAGO') {
+      const avosJaInformados =
+        opcoes.avos13JaPagos !== undefined && opcoes.avos13JaPagos !== null
+          ? Math.max(0, Math.min(avos13Originais, Math.round(Number(opcoes.avos13JaPagos) || 0)))
+          : avos13Originais;
+      avos13JaPagos = avosJaInformados;
+      avos13Efetivos = Math.max(0, avos13Originais - avosJaInformados);
+      decimoTerceiroProporcional = Math.round(((salarioBase / 12) * avos13Efetivos) * 100) / 100;
 
-    // Reflexo do aviso prévio indenizado na projeção do 13º (CLT Art. 487 §1º)
-    if (avosProjecaoAviso > 0) {
-      decimoTerceiroIndenizado = Math.round(((salarioBase / 12) * avosProjecaoAviso) * 100) / 100;
+      // Reflexo do aviso prévio indenizado no 13º (CLT Art. 487 §1º) - opcional se integral já foi pago
+      if (avosProjecaoAviso > 0 && opcoes.incluir13SobreAvisoSeIntegralPago !== false) {
+        decimoTerceiroIndenizado = Math.round(((salarioBase / 12) * avosProjecaoAviso) * 100) / 100;
+      }
+    } else {
+      decimoTerceiroProporcional = Math.round(((salarioBase / 12) * avos13Efetivos) * 100) / 100;
+
+      // Reflexo do aviso prévio indenizado na projeção do 13º (CLT Art. 487 §1º)
+      if (avosProjecaoAviso > 0) {
+        decimoTerceiroIndenizado = Math.round(((salarioBase / 12) * avosProjecaoAviso) * 100) / 100;
+      }
     }
   }
 
@@ -664,9 +690,10 @@ export function calcularRescisaoCompleta(
   const adiantamentoEfetivo = descontarAdiantamento
     ? Math.max(0, Math.round(Number(adiantamentoJaPagoNaCompetencia || 0) * 100) / 100)
     : 0;
-  const adiantamento13Efetivo = descontarAdiantamento13
-    ? Math.max(0, Math.round(Number(opcoes.adiantamento13Pago || 0) * 100) / 100)
-    : 0;
+  const adiantamento13Efetivo =
+    descontarAdiantamento13 && status13NaRescisao === 'ADIANTAMENTO_PAGO'
+      ? Math.max(0, Math.round(Number(opcoes.adiantamento13Pago || 0) * 100) / 100)
+      : 0;
 
   // Pensão alimentícia em TRCT se configurada no cadastro do colaborador
   const percPensaoTRCT = Number(empregado.pensaoAlimenticiaPercentualTRCT || empregado.pensaoAlimenticiaPercentual || 0);
@@ -839,6 +866,9 @@ export function calcularRescisaoCompleta(
     valorAvisoPrevio,
     decimoTerceiroProporcional,
     decimoTerceiroIndenizado,
+    status13NaRescisao,
+    avos13JaPagos,
+    avosDecimoTerceiroOriginais: avos13Originais,
     feriasVencidasComTerco,
     feriasProporcionaisComTerco,
     feriasProporcionaisBase,
@@ -855,7 +885,7 @@ export function calcularRescisaoCompleta(
     tercoFeriasAvisoPrevio,
     feriasAvisoPrevioComTerco,
     totalFeriasDevidas,
-    avosDecimoTerceiro: motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' ? avos13 : 0,
+    avosDecimoTerceiro: avos13Efetivos,
     avosFerias: motivo !== 'COM_JUSTA_CAUSA_EMPREGADOR' ? avosFerias : 0,
     periodoAquisitivoVencido,
     detalhamentoFerias: {
@@ -893,6 +923,9 @@ export function calcularRescisaoCompleta(
     },
     opcoesAplicadas: {
       ...opcoes,
+      status13NaRescisao,
+      avos13JaPagos,
+      incluir13SobreAvisoSeIntegralPago: opcoes.incluir13SobreAvisoSeIntegralPago !== false,
       aplicarDescontos,
       descontarINSS,
       descontarIRRF,
