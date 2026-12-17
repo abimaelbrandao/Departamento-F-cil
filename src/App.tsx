@@ -27,6 +27,8 @@ import {
   formatarCompetenciaExtenso,
   obterIniciais,
   obterCorAvatar,
+  formatarDocumentoEmpresa,
+  obterRotuloDocumentoEmpresa,
 } from './utils/formatters';
 import {
   gerarListagemFolhaPDF,
@@ -919,7 +921,10 @@ export default function App() {
                           >
                             <div className="truncate pr-2">
                               <div className="truncate font-semibold">{emp.nomeFantasia || emp.razaoSocial}</div>
-                              <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">{emp.cnpj}</div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
+                                {obterRotuloDocumentoEmpresa(emp.cnpj, emp.tipoInscricao)}:{' '}
+                                {formatarDocumentoEmpresa(emp.cnpj, emp.tipoInscricao)}
+                              </div>
                             </div>
                             {emp.status === 'inativa' && (
                               <span className="text-[10px] bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 px-1.5 py-0.5 rounded shrink-0">Inativa</span>
@@ -1627,7 +1632,11 @@ export default function App() {
                     </p>
                   </div>
                   <span className="text-xs font-mono font-semibold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800">
-                    CNPJ: {empresaAtiva?.cnpj || EMPRESA_PADRAO.cnpj}
+                    {obterRotuloDocumentoEmpresa(
+                      empresaAtiva?.cnpj || EMPRESA_PADRAO.cnpj,
+                      empresaAtiva?.tipoInscricao
+                    )}
+                    : {formatarDocumentoEmpresa(empresaAtiva?.cnpj || EMPRESA_PADRAO.cnpj, empresaAtiva?.tipoInscricao)}
                   </span>
                 </div>
 

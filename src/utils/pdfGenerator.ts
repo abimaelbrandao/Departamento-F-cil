@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { FolhaEmpregado, Empresa, Empregado, RescisaoSimulada, DadosDocumentoFerias } from '../types/dp';
-import { formatarMoeda, formatarData, formatarCNPJ, formatarCPF, formatarCompetenciaExtenso, formatarValorDecimal, numeroParaExtenso, formatarDataPorExtenso, formatarCEP } from './formatters';
+import { formatarMoeda, formatarData, formatarCNPJ, formatarCPF, formatarCompetenciaExtenso, formatarValorDecimal, numeroParaExtenso, formatarDataPorExtenso, formatarCEP, formatarDocumentoEmpresa, obterRotuloDocumentoEmpresa } from './formatters';
 import { calcularINSSProgressivo, calcularIRRF } from '../services/calculosTrabalhistas';
 
 /**
@@ -38,8 +38,9 @@ export function gerarListagemFolhaPDF(
     doc.setFontSize(8);
     doc.text(`Pag.: ${pageNumber}`, pageWidth - marginRight, 13.5, { align: 'right' });
 
-    // Linha 2: Razão Social, CNPJ e Sistema Emissor
-    doc.text(`Empresa: ${empresa.razaoSocial.toUpperCase()} - CNPJ: ${formatarCNPJ(empresa.cnpj)}`, marginLeft, 18);
+    // Linha 2: Razão Social, CNPJ/CPF e Sistema Emissor
+    const rotuloDoc = obterRotuloDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao);
+    doc.text(`Empresa: ${empresa.razaoSocial.toUpperCase()} - ${rotuloDoc}: ${formatarDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao)}`, marginLeft, 18);
     doc.text('Departamento Fácil', pageWidth - marginRight, 18, { align: 'right' });
 
     // Linha 3: Competência
@@ -393,7 +394,7 @@ export function desenharReciboPagamentoNaPagina(
   doc.text('Inscrição', xInsc + 1.5, curY + 2.2);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7);
-  doc.text(formatarCNPJ(empresa.cnpj), xInsc + 1.5, curY + 5.5);
+  doc.text(formatarDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao), xInsc + 1.5, curY + 5.5);
 
   // Admissão
   doc.setFont('helvetica', 'bold');
@@ -917,7 +918,7 @@ function desenharTRCTPagina1(
 
   // Linha 1 (01, 02)
   const hRow = 7.5;
-  desenharCampoTRCT(doc, marginLeft, curY, 55, hRow, '01 CNPJ/CEI', formatarCNPJ(empresa.cnpj));
+  desenharCampoTRCT(doc, marginLeft, curY, 55, hRow, '01 CNPJ/CEI/CPF', formatarDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao));
   desenharCampoTRCT(doc, marginLeft + 55, curY, 135, hRow, '02 Razão Social/Nome', empresa.razaoSocial);
   curY += hRow;
 
@@ -1216,7 +1217,7 @@ function desenharHomologacaoPagina2(
   desenharBarraSecaoTRCT(doc, marginLeft, curY, contentWidth, 4.2, 'EMPREGADOR', 'left', 7.5);
   curY += 4.2;
 
-  desenharCampoTRCT(doc, marginLeft, curY, 55, hRow, '01 CNPJ/CEI', formatarCNPJ(empresa.cnpj));
+  desenharCampoTRCT(doc, marginLeft, curY, 55, hRow, '01 CNPJ/CEI/CPF', formatarDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao));
   desenharCampoTRCT(doc, marginLeft + 55, curY, 135, hRow, '02 Razão Social/Nome', empresa.razaoSocial);
   curY += hRow;
 
@@ -1488,7 +1489,8 @@ export function desenharContratoExperienciaPagina(
   const matriculaESocial = empregado.matriculaESocial || empregado.cpf || empregado.matricula;
 
   const endEmpresaContrato = empresa.endereco || ({} as any);
-  const textoPreambulo = `Entre a firma ${empresa.razaoSocial} estabelecida em ${endEmpresaContrato.cidade || 'São Paulo'} à ${endEmpresaContrato.logradouro || ''}, ${endEmpresaContrato.numero || ''} CNPJ/CEI ${formatarCNPJ(empresa.cnpj)} doravante designada simplesmente EMPREGADORA e, ${empregado.nomeCompleto} portador da Carteira Profissional No.${ctpsStr} Serie ${serieStr} e matrícula do eSocial ${matriculaESocial} a seguir, chamado apenas de EMPREGADO, é celebrado o presente CONTRATO DE EXPERIÊNCIA, que terá vigência a partir da data de início da prestação de serviços, de acordo com as condições a seguir especificadas:`;
+  const rotuloDocContrato = obterRotuloDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao);
+  const textoPreambulo = `Entre ${rotuloDocContrato === 'CPF' ? 'o(a) empregador(a)' : 'a firma'} ${empresa.razaoSocial} estabelecida em ${endEmpresaContrato.cidade || 'São Paulo'} à ${endEmpresaContrato.logradouro || ''}, ${endEmpresaContrato.numero || ''} ${rotuloDocContrato} ${formatarDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao)} doravante designada simplesmente EMPREGADORA e, ${empregado.nomeCompleto} portador da Carteira Profissional No.${ctpsStr} Serie ${serieStr} e matrícula do eSocial ${matriculaESocial} a seguir, chamado apenas de EMPREGADO, é celebrado o presente CONTRATO DE EXPERIÊNCIA, que terá vigência a partir da data de início da prestação de serviços, de acordo com as condições a seguir especificadas:`;
 
   const preambuloLinhas = doc.splitTextToSize(textoPreambulo, contentWidth);
   doc.text(preambuloLinhas, marginLeft, curY);
@@ -1642,7 +1644,8 @@ export function desenharRegistroEmpregadoPagina(
   doc.setFontSize(7.0);
   // Linha 1
   doc.text(`Razão Social:  ${empresa.razaoSocial}`, marginLeft + 3, 27.5);
-  doc.text(`CNPJ:  ${formatarCNPJ(empresa.cnpj)}`, marginLeft + 70, 27.5);
+  const rotuloDocReg = obterRotuloDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao);
+  doc.text(`${rotuloDocReg}:  ${formatarDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao)}`, marginLeft + 70, 27.5);
   const cnaeTexto = empresa.cnaePrincipal ? empresa.cnaePrincipal.split(' - ')[0] : '';
   doc.text(`Atividade Econômica:  ${cnaeTexto}`, marginLeft + 110, 27.5);
 
@@ -2030,7 +2033,8 @@ export function desenharDemonstrativoFeriasPagina(
 
   // Coluna esquerda
   doc.text(`Empresa     :  ${empresa.razaoSocial}`, marginLeft, 19.5);
-  doc.text(`CNPJ          :  ${formatarCNPJ(empresa.cnpj)}`, marginLeft, 23.5);
+  const rotuloDocFerias = obterRotuloDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao);
+  doc.text(`${rotuloDocFerias.padEnd(10, ' ')}   :  ${formatarDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao)}`, marginLeft, 23.5);
   doc.text(`Empregado  :  ${empregado.nomeCompleto.toUpperCase()}`, marginLeft, 27.5);
   doc.text(`CPF            :  ${formatarCPF(empregado.cpf)}`, marginLeft, 31.5);
   doc.text(`Matrícula eSocial: ${matriculaESocial}`, marginLeft, 35.5);
@@ -2573,7 +2577,8 @@ export function gerarListagemAdiantamento13PDF(
     doc.setFontSize(8);
     doc.text(`Pag.: ${pageNumber}`, pageWidth - marginRight, 13.5, { align: 'right' });
 
-    doc.text(`Empresa: ${empresa.razaoSocial.toUpperCase()} - CNPJ: ${formatarCNPJ(empresa.cnpj)}`, marginLeft, 18);
+    const rotuloDocAd13 = obterRotuloDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao);
+    doc.text(`Empresa: ${empresa.razaoSocial.toUpperCase()} - ${rotuloDocAd13}: ${formatarDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao)}`, marginLeft, 18);
     doc.text('Departamento Fácil', pageWidth - marginRight, 18, { align: 'right' });
 
     doc.text(`Mês/Ano: ${competencia}`, marginLeft, 22.2);
@@ -2760,7 +2765,8 @@ export function gerarListagemFinal13PDF(
   const marginLeft = 10;
   const marginRight = 10;
   const dataEmissao = formatarData(new Date().toISOString().split('T')[0]);
-  const cnpjFormatado = formatarCNPJ(empresa.cnpj);
+  const rotuloDoc13 = obterRotuloDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao);
+  const cnpjFormatado = formatarDocumentoEmpresa(empresa.cnpj, empresa.tipoInscricao);
   const isParcelaUnica = Boolean(options?.ehParcelaUnica || (folhas.length > 0 && folhas.every(f => f.tipoFolha === '13_INTEGRAL')));
 
   const desenharCabecalho = (pageNumber: number) => {
@@ -2780,7 +2786,7 @@ export function gerarListagemFinal13PDF(
     doc.setFontSize(8);
     doc.text(`Pag.: ${pageNumber}`, pageWidth - marginRight, 13.5, { align: 'right' });
 
-    doc.text(`Empresa: ${empresa.razaoSocial.toUpperCase()} - CNPJ: ${cnpjFormatado}`, marginLeft, 18);
+    doc.text(`Empresa: ${empresa.razaoSocial.toUpperCase()} - ${rotuloDoc13}: ${cnpjFormatado}`, marginLeft, 18);
     doc.text('Departamento Fácil', pageWidth - marginRight, 18, { align: 'right' });
 
     doc.text(`Mês/Ano: ${competencia}`, marginLeft, 22.0);

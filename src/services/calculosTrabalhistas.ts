@@ -1700,7 +1700,12 @@ export function processarFolhaEmpregado(
   let ratAjustado = 0;
   let terceiros = 0;
 
-  if (empresa.regimeTributario !== 'SIMPLES_NACIONAL' && !ehEstagio) {
+  if (empresa.regimeTributario === 'EMPREGADOR_DOMESTICO' && !ehEstagio) {
+    inssPatronal = Math.round((baseINSS * 0.08) * 100) / 100;
+    const ratEfetivo = !ehDiretor ? ((empresa.aliquotaRat ?? 0.8) / 100) * (empresa.fap || 1.0) : 0;
+    ratAjustado = Math.round((baseINSS * ratEfetivo) * 100) / 100;
+    terceiros = 0;
+  } else if (empresa.regimeTributario !== 'SIMPLES_NACIONAL' && !ehEstagio) {
     inssPatronal = Math.round((baseINSS * 0.20) * 100) / 100;
     const ratEfetivo = !ehDiretor ? ((empresa.aliquotaRat || 2.0) / 100) * (empresa.fap || 1.0) : 0;
     ratAjustado = Math.round((baseINSS * ratEfetivo) * 100) / 100;

@@ -447,44 +447,64 @@ app.use((req, res, next) => {
     res.json(db.empresas);
   });
 
-  // Empresas: Cadastro com validação de CNPJ e unicidade
+  // Empresas: Cadastro com validação de CNPJ ou CPF e unicidade
   app.post('/api/empresas', (req, res) => {
-    const { cnpj, razaoSocial } = req.body;
+    const { cnpj, razaoSocial, tipoInscricao } = req.body;
     if (!razaoSocial || !razaoSocial.trim()) {
-      return res.status(400).json({ error: 'Razão Social é obrigatória.' });
+      return res.status(400).json({ error: 'Razão Social / Nome do Empregador é obrigatório.' });
     }
     if (!cnpj) {
-      return res.status(400).json({ error: 'CNPJ é obrigatório.' });
+      return res.status(400).json({ error: 'CNPJ ou CPF é obrigatório.' });
     }
 
-    const cnpjLimpo = cnpj.replace(/\D/g, '');
-    if (cnpjLimpo.length !== 14) {
-      return res.status(400).json({ error: 'CNPJ inválido. Deve conter 14 dígitos numéricos.' });
-    }
-    if (!validarCNPJ(cnpjLimpo)) {
-      return res.status(400).json({ error: 'Dígitos verificadores do CNPJ são inválidos.' });
+    const docLimpo = String(cnpj).replace(/\D/g, '');
+    const ehCPF = tipoInscricao === 'CPF' || (tipoInscricao !== 'CNPJ' && docLimpo.length === 11);
+
+    if (ehCPF) {
+      if (docLimpo.length !== 11) {
+        return res.status(400).json({ error: 'CPF inválido. Deve conter 11 dígitos numéricos.' });
+      }
+      if (!validarCPF(docLimpo)) {
+        return res.status(400).json({ error: 'Dígitos verificadores do CPF são inválidos.' });
+      }
+    } else {
+      if (docLimpo.length !== 14) {
+        return res.status(400).json({ error: 'CNPJ inválido. Deve conter 14 dígitos numéricos.' });
+      }
+      if (!validarCNPJ(docLimpo)) {
+        return res.status(400).json({ error: 'Dígitos verificadores do CNPJ são inválidos.' });
+      }
     }
 
-    // Verifica duplicidade de CNPJ
-    const jaExiste = db.empresas.some(e => e.cnpj.replace(/\D/g, '') === cnpjLimpo);
+    // Verifica duplicidade de documento
+    const jaExiste = db.empresas.some(e => e.cnpj.replace(/\D/g, '') === docLimpo);
     if (jaExiste) {
-      return res.status(409).json({ error: 'Já existe uma empresa cadastrada com este CNPJ.' });
+      return res.status(409).json({
+        error: ehCPF
+          ? 'Já existe um empregador cadastrado com este CPF.'
+          : 'Já existe uma empresa cadastrada com este CNPJ.',
+      });
     }
 
     const novaEmpresa: Empresa = {
       id: `emp-${Date.now()}`,
       razaoSocial: razaoSocial.trim(),
       nomeFantasia: req.body.nomeFantasia?.trim() || razaoSocial.trim(),
-      cnpj: cnpjLimpo,
+      tipoInscricao: ehCPF ? 'CPF' : 'CNPJ',
+      cnpj: docLimpo,
       inscricaoEstadual: req.body.inscricaoEstadual || 'ISENTO',
       inscricaoMunicipal: req.body.inscricaoMunicipal || '',
       codigoMunicipio: req.body.codigoMunicipio || '',
-      regimeTributario: req.body.regimeTributario || 'SIMPLES_NACIONAL',
-      fpas: req.body.fpas || '507',
-      aliquotaRat: Number(req.body.aliquotaRat ?? 2.0),
+      regimeTributario: req.body.regimeTributario || (ehCPF ? 'EMPREGADOR_DOMESTICO' : 'SIMPLES_NACIONAL'),
+      fpas: req.body.fpas || (ehCPF ? '868' : '507'),
+      aliquotaRat: Number(req.body.aliquotaRat ?? (ehCPF ? 0.8 : 2.0)),
       fap: Number(req.body.fap ?? 1.0),
       aliquotaTerceiros: Number(req.body.aliquotaTerceiros ?? 0),
-      cnaePrincipal: req.body.cnaePrincipal || '6201-5/01 - Desenvolvimento de programas de computador sob encomenda',
+      cnaePrincipal:
+        req.body.cnaePrincipal ||
+        (ehCPF
+          ? '9700-5/00 - Serviços domésticos'
+          : '6201-5/01 - Desenvolvimento de programas de computador sob encomenda'),
       endereco: req.body.endereco || {
         logradouro: '',
         numero: '',
@@ -520,15 +540,33 @@ app.use((req, res, next) => {
     if (idx === -1) return res.status(404).json({ error: 'Empresa não encontrada.' });
 
     if (req.body.cnpj) {
-      const cnpjLimpo = req.body.cnpj.replace(/\D/g, '');
-      if (cnpjLimpo.length !== 14 || !validarCNPJ(cnpjLimpo)) {
-        return res.status(400).json({ error: 'CNPJ informado é inválido.' });
+      const docLimpo = String(req.body.cnpj).replace(/\D/g, '');
+      const ehCPF =
+        req.body.tipoInscricao === 'CPF' ||
+        (req.body.tipoInscricao !== 'CNPJ' && docLimpo.length === 11);
+
+      if (ehCPF) {
+        if (docLimpo.length !== 11 || !validarCPF(docLimpo)) {
+          return res.status(400).json({ error: 'CPF informado é inválido.' });
+        }
+      } else {
+        if (docLimpo.length !== 14 || !validarCNPJ(docLimpo)) {
+          return res.status(400).json({ error: 'CNPJ informado é inválido.' });
+        }
       }
-      const duplicado = db.empresas.some(e => e.id !== req.params.id && e.cnpj.replace(/\D/g, '') === cnpjLimpo);
+
+      const duplicado = db.empresas.some(
+        e => e.id !== req.params.id && e.cnpj.replace(/\D/g, '') === docLimpo
+      );
       if (duplicado) {
-        return res.status(409).json({ error: 'Já existe outra empresa cadastrada com este CNPJ.' });
+        return res.status(409).json({
+          error: ehCPF
+            ? 'Já existe outro empregador cadastrado com este CPF.'
+            : 'Já existe outra empresa cadastrada com este CNPJ.',
+        });
       }
-      req.body.cnpj = cnpjLimpo;
+      req.body.cnpj = docLimpo;
+      req.body.tipoInscricao = ehCPF ? 'CPF' : 'CNPJ';
     }
 
     db.empresas[idx] = { ...db.empresas[idx], ...req.body };

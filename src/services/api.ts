@@ -780,15 +780,22 @@ export const api = {
   async salvarEmpresa(empresa: Partial<Empresa>): Promise<Empresa> {
     const method = empresa.id ? 'PUT' : 'POST';
     const url = empresa.id ? `/api/empresas/${empresa.id}` : '/api/empresas';
-    const cnpjLimpo = (empresa.cnpj || '').replace(/\D/g, '');
+    const docLimpo = (empresa.cnpj || '').replace(/\D/g, '');
+    const ehCPF =
+      empresa.tipoInscricao === 'CPF' ||
+      (empresa.tipoInscricao !== 'CNPJ' && docLimpo.length === 11);
 
     // Validação preventiva no client antes de chamar a rede
     const cacheAtual = getEmpresasCache();
     const duplicadoLocal = cacheAtual.some(
-      e => e.id !== empresa.id && e.cnpj.replace(/\D/g, '') === cnpjLimpo
+      e => e.id !== empresa.id && e.cnpj.replace(/\D/g, '') === docLimpo
     );
     if (duplicadoLocal) {
-      throw new Error('Já existe outra empresa cadastrada com este CNPJ.');
+      throw new Error(
+        ehCPF
+          ? 'Já existe outro empregador cadastrado com este CPF.'
+          : 'Já existe outra empresa cadastrada com este CNPJ.'
+      );
     }
 
     try {
@@ -819,13 +826,14 @@ export const api = {
           id: empresa.id || `emp-local-${Date.now()}`,
           razaoSocial: (empresa.razaoSocial || '').trim(),
           nomeFantasia: (empresa.nomeFantasia || empresa.razaoSocial || '').trim(),
-          cnpj: cnpjLimpo,
+          tipoInscricao: ehCPF ? 'CPF' : 'CNPJ',
+          cnpj: docLimpo,
           inscricaoEstadual: empresa.inscricaoEstadual || 'ISENTO',
           inscricaoMunicipal: empresa.inscricaoMunicipal || '',
           cnaePrincipal: empresa.cnaePrincipal || '',
-          regimeTributario: empresa.regimeTributario || 'SIMPLES_NACIONAL',
-          fpas: empresa.fpas || '507',
-          aliquotaRat: empresa.aliquotaRat ?? 2.0,
+          regimeTributario: empresa.regimeTributario || (ehCPF ? 'EMPREGADOR_DOMESTICO' : 'SIMPLES_NACIONAL'),
+          fpas: empresa.fpas || (ehCPF ? '868' : '507'),
+          aliquotaRat: empresa.aliquotaRat ?? (ehCPF ? 0.8 : 2.0),
           fap: empresa.fap ?? 1.0,
           aliquotaTerceiros: empresa.aliquotaTerceiros ?? 0,
           endereco: empresa.endereco || {

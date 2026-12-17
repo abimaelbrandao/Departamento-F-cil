@@ -67,6 +67,42 @@ export function formatarCNPJ(cnpj: string | undefined): string {
   return digits.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
 }
 
+export function formatarCPFInput(valor: string): string {
+  const d = valor.replace(/\D/g, '').slice(0, 11);
+  if (d.length <= 3) return d;
+  if (d.length <= 6) return `${d.slice(0, 3)}.${d.slice(3)}`;
+  if (d.length <= 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9, 11)}`;
+}
+
+export function formatarCNPJInput(valor: string): string {
+  const d = valor.replace(/\D/g, '').slice(0, 14);
+  if (d.length <= 2) return d;
+  if (d.length <= 5) return `${d.slice(0, 2)}.${d.slice(2)}`;
+  if (d.length <= 8) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5)}`;
+  if (d.length <= 12) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8)}`;
+  return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12, 14)}`;
+}
+
+export function obterRotuloDocumentoEmpresa(
+  doc: string | undefined,
+  tipoInscricao?: 'CNPJ' | 'CPF'
+): 'CPF' | 'CNPJ' {
+  if (tipoInscricao === 'CPF') return 'CPF';
+  if (tipoInscricao === 'CNPJ') return 'CNPJ';
+  const digits = (doc || '').replace(/\D/g, '');
+  return digits.length === 11 ? 'CPF' : 'CNPJ';
+}
+
+export function formatarDocumentoEmpresa(
+  doc: string | undefined,
+  tipoInscricao?: 'CNPJ' | 'CPF'
+): string {
+  if (!doc) return '';
+  const rotulo = obterRotuloDocumentoEmpresa(doc, tipoInscricao);
+  return rotulo === 'CPF' ? formatarCPF(doc) : formatarCNPJ(doc);
+}
+
 export function formatarCEP(cep: string | undefined): string {
   if (!cep) return '';
   const digits = cep.replace(/\D/g, '');

@@ -1,9 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { Empresa } from '../types/dp';
 import { api } from '../services/api';
-import { formatarCNPJ, formatarCEP, validarCNPJ } from '../utils/formatters';
+import {
+  formatarCNPJ,
+  formatarCNPJInput,
+  formatarCPFInput,
+  formatarCEP,
+  validarCNPJ,
+  validarCPF,
+  formatarDocumentoEmpresa,
+  obterRotuloDocumentoEmpresa,
+} from '../utils/formatters';
 import {
   Building2,
+  UserCheck,
   X,
   Plus,
   Search,
@@ -64,14 +74,15 @@ export const CompanyManagementModal: React.FC<Props> = ({
   } | null>(null);
   const [excluindo, setExcluindo] = useState(false);
 
-  // Formulário de Empresa
+  // Formulário de Empresa / Empregador
+  const [tipoInscricao, setTipoInscricao] = useState<'CNPJ' | 'CPF'>('CNPJ');
   const [razaoSocial, setRazaoSocial] = useState('');
   const [nomeFantasia, setNomeFantasia] = useState('');
   const [cnpj, setCnpj] = useState('');
   const [inscricaoEstadual, setInscricaoEstadual] = useState('ISENTO');
   const [inscricaoMunicipal, setInscricaoMunicipal] = useState('');
   const [cnaePrincipal, setCnaePrincipal] = useState('6201-5/01');
-  const [regimeTributario, setRegimeTributario] = useState<'SIMPLES_NACIONAL' | 'LUCRO_PRESUMIDO' | 'LUCRO_REAL'>('SIMPLES_NACIONAL');
+  const [regimeTributario, setRegimeTributario] = useState<Empresa['regimeTributario']>('SIMPLES_NACIONAL');
   const [fpas, setFpas] = useState('507');
   const [aliquotaRat, setAliquotaRat] = useState(2.0);
   const [fap, setFap] = useState(1.0);
@@ -110,8 +121,36 @@ export const CompanyManagementModal: React.FC<Props> = ({
 
   if (!isOpen) return null;
 
+  const alternarTipoInscricao = (novoTipo: 'CNPJ' | 'CPF') => {
+    if (novoTipo === tipoInscricao) return;
+    setTipoInscricao(novoTipo);
+    setCnpj('');
+    setMensagemErro(null);
+    setAvisoCNPJ(null);
+    if (!empresaEmEdicao) {
+      if (novoTipo === 'CPF') {
+        setRegimeTributario('EMPREGADOR_DOMESTICO');
+        setFpas('868');
+        setAliquotaRat(0.8);
+        setFap(1.0);
+        setAliquotaTerceiros(0);
+        setCnaePrincipal('9700-5/00 - Serviços domésticos');
+        setInscricaoEstadual('ISENTO');
+      } else {
+        setRegimeTributario('SIMPLES_NACIONAL');
+        setFpas('507');
+        setAliquotaRat(2.0);
+        setFap(1.0);
+        setAliquotaTerceiros(0);
+        setCnaePrincipal('6201-5/01 - Desenvolvimento de programas de computador');
+        setInscricaoEstadual('ISENTO');
+      }
+    }
+  };
+
   const iniciarNovoCadastro = () => {
     setEmpresaEmEdicao(null);
+    setTipoInscricao('CNPJ');
     setRazaoSocial('');
     setNomeFantasia('');
     setCnpj('');
@@ -141,16 +180,19 @@ export const CompanyManagementModal: React.FC<Props> = ({
   };
 
   const iniciarEdicao = (emp: Empresa) => {
+    const tipo =
+      emp.tipoInscricao || ((emp.cnpj || '').replace(/\D/g, '').length === 11 ? 'CPF' : 'CNPJ');
     setEmpresaEmEdicao(emp);
+    setTipoInscricao(tipo);
     setRazaoSocial(emp.razaoSocial || '');
     setNomeFantasia(emp.nomeFantasia || '');
-    setCnpj(formatarCNPJ(emp.cnpj));
+    setCnpj(tipo === 'CPF' ? formatarCPFInput(emp.cnpj || '') : formatarCNPJInput(emp.cnpj || ''));
     setInscricaoEstadual(emp.inscricaoEstadual || 'ISENTO');
     setInscricaoMunicipal(emp.inscricaoMunicipal || '');
     setCnaePrincipal(emp.cnaePrincipal || '');
-    setRegimeTributario(emp.regimeTributario || 'SIMPLES_NACIONAL');
-    setFpas(emp.fpas || '507');
-    setAliquotaRat(emp.aliquotaRat ?? 2.0);
+    setRegimeTributario(emp.regimeTributario || (tipo === 'CPF' ? 'EMPREGADOR_DOMESTICO' : 'SIMPLES_NACIONAL'));
+    setFpas(emp.fpas || (tipo === 'CPF' ? '868' : '507'));
+    setAliquotaRat(emp.aliquotaRat ?? (tipo === 'CPF' ? 0.8 : 2.0));
     setFap(emp.fap ?? 1.0);
     setAliquotaTerceiros(emp.aliquotaTerceiros ?? 0);
     setLogradouro(emp.endereco?.logradouro || '');
@@ -214,26 +256,46 @@ export const CompanyManagementModal: React.FC<Props> = ({
     setMensagemErro(null);
     setAvisoCNPJ(null);
 
-    const cnpjLimpo = cnpj.replace(/\D/g, '');
+    const docLimpo = cnpj.replace(/\D/g, '');
     if (!razaoSocial.trim()) {
-      setMensagemErro('Razão Social é obrigatória.');
-      return;
-    }
-    if (!cnpjLimpo || cnpjLimpo.length !== 14) {
-      setMensagemErro('CNPJ deve conter 14 dígitos numéricos.');
-      return;
-    }
-    if (!validarCNPJ(cnpjLimpo)) {
-      setMensagemErro('Os dígitos verificadores do CNPJ informado são inválidos.');
+      setMensagemErro(
+        tipoInscricao === 'CPF'
+          ? 'Nome completo do empregador é obrigatório.'
+          : 'Razão Social é obrigatória.'
+      );
       return;
     }
 
-    // Prevenção de duplicidade: não permite salvar se o CNPJ já pertencer a outra empresa
+    if (tipoInscricao === 'CPF') {
+      if (!docLimpo || docLimpo.length !== 11) {
+        setMensagemErro('CPF deve conter 11 dígitos numéricos.');
+        return;
+      }
+      if (!validarCPF(docLimpo)) {
+        setMensagemErro('Os dígitos verificadores do CPF informado são inválidos.');
+        return;
+      }
+    } else {
+      if (!docLimpo || docLimpo.length !== 14) {
+        setMensagemErro('CNPJ deve conter 14 dígitos numéricos.');
+        return;
+      }
+      if (!validarCNPJ(docLimpo)) {
+        setMensagemErro('Os dígitos verificadores do CNPJ informado são inválidos.');
+        return;
+      }
+    }
+
+    // Prevenção de duplicidade: não permite salvar se o CNPJ/CPF já pertencer a outro cadastro
     const jaCadastrada = empresas.some(
-      e => e.id !== empresaEmEdicao?.id && e.cnpj.replace(/\D/g, '') === cnpjLimpo
+      e => e.id !== empresaEmEdicao?.id && e.cnpj.replace(/\D/g, '') === docLimpo
     );
     if (jaCadastrada) {
-      setMensagemErro('Já existe outra empresa cadastrada com este CNPJ no sistema.');
+      setMensagemErro(
+        tipoInscricao === 'CPF'
+          ? 'Já existe outro empregador cadastrado com este CPF no sistema.'
+          : 'Já existe outra empresa cadastrada com este CNPJ no sistema.'
+      );
       return;
     }
 
@@ -243,7 +305,8 @@ export const CompanyManagementModal: React.FC<Props> = ({
         id: empresaEmEdicao?.id,
         razaoSocial: razaoSocial.trim(),
         nomeFantasia: (nomeFantasia || razaoSocial).trim(),
-        cnpj: cnpjLimpo,
+        tipoInscricao,
+        cnpj: docLimpo,
         inscricaoEstadual: inscricaoEstadual || 'ISENTO',
         inscricaoMunicipal,
         cnaePrincipal,
@@ -334,11 +397,12 @@ export const CompanyManagementModal: React.FC<Props> = ({
 
   const empresasFiltradas = empresas.filter(emp => {
     const termo = termoBusca.toLowerCase().trim();
+    const termoDigitos = termo.replace(/\D/g, '');
     const bateTexto =
       !termo ||
       emp.razaoSocial.toLowerCase().includes(termo) ||
       (emp.nomeFantasia && emp.nomeFantasia.toLowerCase().includes(termo)) ||
-      emp.cnpj.includes(termo.replace(/\D/g, ''));
+      (termoDigitos.length > 0 && emp.cnpj.replace(/\D/g, '').includes(termoDigitos));
 
     if (!bateTexto) return false;
     if (filtroStatus === 'ATIVAS') return emp.status !== 'inativa';
@@ -400,10 +464,14 @@ export const CompanyManagementModal: React.FC<Props> = ({
                 <CheckCircle2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                 <div>
                   <h3 className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
-                    Empresa cadastrada com sucesso!
+                    {obterRotuloDocumentoEmpresa(empresaCriadaSucesso.cnpj, empresaCriadaSucesso.tipoInscricao) === 'CPF'
+                      ? 'Empregador cadastrado com sucesso!'
+                      : 'Empresa cadastrada com sucesso!'}
                   </h3>
                   <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-1">
-                    <strong>{empresaCriadaSucesso.razaoSocial}</strong> (CNPJ {formatarCNPJ(empresaCriadaSucesso.cnpj)}) agora é a empresa ativa no sistema.
+                    <strong>{empresaCriadaSucesso.razaoSocial}</strong> (
+                    {obterRotuloDocumentoEmpresa(empresaCriadaSucesso.cnpj, empresaCriadaSucesso.tipoInscricao)}{' '}
+                    {formatarDocumentoEmpresa(empresaCriadaSucesso.cnpj, empresaCriadaSucesso.tipoInscricao)}) agora é o cadastro ativo no sistema.
                   </p>
                 </div>
               </div>
@@ -484,7 +552,7 @@ export const CompanyManagementModal: React.FC<Props> = ({
                     type="text"
                     value={termoBusca}
                     onChange={e => setTermoBusca(e.target.value)}
-                    placeholder="Buscar por razão social, nome fantasia ou CNPJ..."
+                    placeholder="Buscar por razão social, nome, CNPJ ou CPF..."
                     className="w-full text-xs pl-9 pr-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -579,6 +647,11 @@ export const CompanyManagementModal: React.FC<Props> = ({
                                 ({emp.nomeFantasia})
                               </span>
                             )}
+                            {obterRotuloDocumentoEmpresa(emp.cnpj, emp.tipoInscricao) === 'CPF' && (
+                              <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-100/70 dark:bg-indigo-950 px-2 py-0.5 rounded">
+                                Empregador PF / Doméstico
+                              </span>
+                            )}
                             {isAtivaAtual && (
                               <span className="text-[10px] font-bold text-blue-700 dark:text-blue-300 bg-blue-100/70 dark:bg-blue-950 px-2 py-0.5 rounded">
                                 Aberta no Sistema
@@ -592,9 +665,12 @@ export const CompanyManagementModal: React.FC<Props> = ({
                           </div>
 
                           <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1">
-                            <span className="font-mono">CNPJ: {formatarCNPJ(emp.cnpj)}</span>
+                            <span className="font-mono">
+                              {obterRotuloDocumentoEmpresa(emp.cnpj, emp.tipoInscricao)}:{' '}
+                              {formatarDocumentoEmpresa(emp.cnpj, emp.tipoInscricao)}
+                            </span>
                             <span>·</span>
-                            <span>Regime: {emp.regimeTributario.replace('_', ' ')}</span>
+                            <span>Regime: {emp.regimeTributario.replace(/_/g, ' ')}</span>
                             <span>·</span>
                             <span>
                               {emp.endereco?.cidade || 'São Paulo'} - {emp.endereco?.uf || 'SP'}
@@ -688,80 +764,133 @@ export const CompanyManagementModal: React.FC<Props> = ({
 
               {/* Seção 1: Identificação Básica */}
               <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700 space-y-4">
-                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
-                  1. Identificação da Empresa
-                </h3>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
+                    1. Identificação do Empregador / Empresa
+                  </h3>
+
+                  {/* Seletor Pessoa Jurídica (CNPJ) vs Pessoa Física / Empregador Doméstico (CPF) */}
+                  <div className="inline-flex p-1 bg-slate-200/80 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 self-start">
+                    <button
+                      type="button"
+                      onClick={() => alternarTipoInscricao('CNPJ')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                        tipoInscricao === 'CNPJ'
+                          ? 'bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-400 shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <Building2 className="w-3.5 h-3.5" />
+                      Empresa (CNPJ)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => alternarTipoInscricao('CPF')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                        tipoInscricao === 'CPF'
+                          ? 'bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-400 shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      Empregador Doméstico / PF (CPF)
+                    </button>
+                  </div>
+                </div>
+
+                {tipoInscricao === 'CPF' && (
+                  <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 text-[11px] text-blue-900 dark:text-blue-200">
+                    Modo <strong>Empregador Pessoa Física / Doméstico (CPF)</strong> selecionado: ideal para contratação de empregada doméstica, cuidador, motorista particular ou trabalhador vinculado ao CPF.
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                        CNPJ <span className="text-rose-500">*</span>
+                        {tipoInscricao === 'CPF' ? 'CPF do Empregador' : 'CNPJ'} <span className="text-rose-500">*</span>
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => handleConsultarCNPJ()}
-                        disabled={consultandoCNPJ || cnpj.replace(/\D/g, '').length !== 14}
-                        className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 disabled:opacity-40 flex items-center gap-1 transition-opacity"
-                        title="Consultar dados da empresa na Receita Federal via CNPJ"
-                      >
-                        <Search className="w-3 h-3" />
-                        <span>{consultandoCNPJ ? 'Buscando...' : 'Buscar CNPJ'}</span>
-                      </button>
+                      {tipoInscricao === 'CNPJ' && (
+                        <button
+                          type="button"
+                          onClick={() => handleConsultarCNPJ()}
+                          disabled={consultandoCNPJ || cnpj.replace(/\D/g, '').length !== 14}
+                          className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 disabled:opacity-40 flex items-center gap-1 transition-opacity"
+                          title="Consultar dados da empresa na Receita Federal via CNPJ"
+                        >
+                          <Search className="w-3 h-3" />
+                          <span>{consultandoCNPJ ? 'Buscando...' : 'Buscar CNPJ'}</span>
+                        </button>
+                      )}
                     </div>
                     <input
                       type="text"
                       required
                       value={cnpj}
                       onChange={e => {
-                        const novoCnpj = formatarCNPJ(e.target.value);
-                        setCnpj(novoCnpj);
-                        if (novoCnpj.replace(/\D/g, '').length === 14 && !razaoSocial) {
-                          handleConsultarCNPJ(novoCnpj);
+                        if (tipoInscricao === 'CPF') {
+                          setCnpj(formatarCPFInput(e.target.value));
+                        } else {
+                          const novoCnpj = formatarCNPJInput(e.target.value);
+                          setCnpj(novoCnpj);
+                          if (novoCnpj.replace(/\D/g, '').length === 14 && !razaoSocial) {
+                            handleConsultarCNPJ(novoCnpj);
+                          }
                         }
                       }}
-                      maxLength={18}
-                      placeholder="00.000.000/0000-00"
+                      maxLength={tipoInscricao === 'CPF' ? 14 : 18}
+                      placeholder={tipoInscricao === 'CPF' ? '000.000.000-00' : '00.000.000/0000-00'}
                       className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Razão Social <span className="text-rose-500">*</span>
+                      {tipoInscricao === 'CPF' ? 'Nome Completo do Empregador' : 'Razão Social'}{' '}
+                      <span className="text-rose-500">*</span>
                     </label>
                     <input
                       type="text"
                       required
                       value={razaoSocial}
                       onChange={e => setRazaoSocial(e.target.value)}
-                      placeholder="Ex: Confecções Estrela Ltda"
+                      placeholder={
+                        tipoInscricao === 'CPF'
+                          ? 'Ex: Maria Aparecida da Silva'
+                          : 'Ex: Confecções Estrela Ltda'
+                      }
                       className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Nome Fantasia
+                      {tipoInscricao === 'CPF' ? 'Identificação / Apelido (Opcional)' : 'Nome Fantasia'}
                     </label>
                     <input
                       type="text"
                       value={nomeFantasia}
                       onChange={e => setNomeFantasia(e.target.value)}
-                      placeholder="Ex: Estrela Modas"
+                      placeholder={
+                        tipoInscricao === 'CPF' ? 'Ex: Residência Silva' : 'Ex: Estrela Modas'
+                      }
                       className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      CNAE Principal
+                      {tipoInscricao === 'CPF' ? 'Atividade / Classificação (eSocial)' : 'CNAE Principal'}
                     </label>
                     <input
                       type="text"
                       value={cnaePrincipal}
                       onChange={e => setCnaePrincipal(e.target.value)}
-                      placeholder="Ex: 4781-4/00 - Comércio de vestuário"
+                      placeholder={
+                        tipoInscricao === 'CPF'
+                          ? 'Ex: 9700-5/00 - Serviços domésticos'
+                          : 'Ex: 4781-4/00 - Comércio de vestuário'
+                      }
                       className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
@@ -885,6 +1014,8 @@ export const CompanyManagementModal: React.FC<Props> = ({
                       className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="SIMPLES_NACIONAL">Simples Nacional (Isento Cota Patronal 20%)</option>
+                      <option value="EMPREGADOR_DOMESTICO">Empregador Doméstico (DAE: 8% INSS + 0,8% GILRAT)</option>
+                      <option value="PESSOA_FISICA">Pessoa Física / CAEPF (20% CPP + RAT/FAP + Terceiros)</option>
                       <option value="LUCRO_PRESUMIDO">Lucro Presumido (20% CPP + RAT/FAP + Terceiros)</option>
                       <option value="LUCRO_REAL">Lucro Real (20% CPP + RAT/FAP + Terceiros)</option>
                     </select>
@@ -1050,7 +1181,10 @@ export const CompanyManagementModal: React.FC<Props> = ({
                 </p>
                 <div className="mt-2 p-2.5 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs space-y-0.5">
                   <div className="font-bold text-slate-900 dark:text-slate-100">{empresaParaExcluir.razaoSocial}</div>
-                  <div className="font-mono text-slate-500 dark:text-slate-400">CNPJ: {formatarCNPJ(empresaParaExcluir.cnpj)}</div>
+                  <div className="font-mono text-slate-500 dark:text-slate-400">
+                    {obterRotuloDocumentoEmpresa(empresaParaExcluir.cnpj, empresaParaExcluir.tipoInscricao)}:{' '}
+                    {formatarDocumentoEmpresa(empresaParaExcluir.cnpj, empresaParaExcluir.tipoInscricao)}
+                  </div>
                 </div>
               </div>
             </div>

@@ -225,11 +225,17 @@ export interface Empresa {
   id: string;
   razaoSocial: string;
   nomeFantasia: string;
+  tipoInscricao?: 'CNPJ' | 'CPF';
   cnpj: string;
   inscricaoEstadual: string;
   inscricaoMunicipal: string;
   codigoMunicipio?: string;
-  regimeTributario: 'SIMPLES_NACIONAL' | 'LUCRO_PRESUMIDO' | 'LUCRO_REAL';
+  regimeTributario:
+    | 'SIMPLES_NACIONAL'
+    | 'LUCRO_PRESUMIDO'
+    | 'LUCRO_REAL'
+    | 'EMPREGADOR_DOMESTICO'
+    | 'PESSOA_FISICA';
   fpas: string;
   aliquotaRat: number; // ex: 2.0%
   fap: number; // ex: 1.0
