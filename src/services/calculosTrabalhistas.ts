@@ -404,16 +404,18 @@ function parseCompetenciaFolha(competencia: string): { mes: number; ano: number;
   return { mes, ano, ehDecimoTerceiro: false };
 }
 
+export const DIAS_MES_COMERCIAL = 30;
+
 /**
  * Calcula elegibilidade e proporcionalidade salarial conforme a data de admissão do colaborador
- * em relação à competência (MM/YYYY) calculada (Art. 64 da CLT).
+ * em relação à competência (MM/YYYY) calculada usando exclusivamente o mês comercial de 30 dias (Art. 64 da CLT).
  */
 export function calcularProporcionalidadeAdmissao(
   dataAdmissao: string | undefined,
   competencia: string
 ): ProporcionalidadeAdmissao {
   const { mes: compMes, ano: compAno, ehDecimoTerceiro } = parseCompetenciaFolha(competencia);
-  const diasNoMes = new Date(compAno, compMes, 0).getDate();
+  const diasNoMes = DIAS_MES_COMERCIAL;
   const adm = parseDataAdmissaoLocal(dataAdmissao);
 
   if (!adm) {
@@ -427,7 +429,7 @@ export function calcularProporcionalidadeAdmissao(
       admAno: compAno - 1,
       dataAdmissaoFormatada: '',
       diasNoMes,
-      diasTrabalhados: 30,
+      diasTrabalhados: DIAS_MES_COMERCIAL,
       fatorProporcional: 1,
     };
   }
@@ -462,12 +464,12 @@ export function calcularProporcionalidadeAdmissao(
         admAno: adm.ano,
         dataAdmissaoFormatada,
         diasNoMes,
-        diasTrabalhados: 30,
+        diasTrabalhados: DIAS_MES_COMERCIAL,
         fatorProporcional: 1,
       };
     }
 
-    const diasTrabalhados = Math.max(1, Math.min(diasNoMes, diasNoMes - adm.dia + 1));
+    const diasTrabalhados = Math.max(1, Math.min(DIAS_MES_COMERCIAL, DIAS_MES_COMERCIAL - adm.dia + 1));
     return {
       admitidoNaCompetencia: true,
       antesAdmissao: false,
@@ -479,7 +481,7 @@ export function calcularProporcionalidadeAdmissao(
       dataAdmissaoFormatada,
       diasNoMes,
       diasTrabalhados,
-      fatorProporcional: diasTrabalhados / diasNoMes,
+      fatorProporcional: diasTrabalhados / DIAS_MES_COMERCIAL,
     };
   }
 
@@ -493,7 +495,7 @@ export function calcularProporcionalidadeAdmissao(
     admAno: adm.ano,
     dataAdmissaoFormatada,
     diasNoMes,
-    diasTrabalhados: 30,
+    diasTrabalhados: DIAS_MES_COMERCIAL,
     fatorProporcional: 1,
   };
 }
@@ -629,18 +631,18 @@ export function processarFolhaEmpregado(
         formula: semAdiantamentoPosDia15
           ? 'Admissão após o dia 15 — sem adiantamento na competência de ingresso'
           : propAdm.proporcionalAdmissao
-          ? '((Salário Base ÷ Dias do Mês) × Dias Trabalhados) × Percentual de Adiantamento'
+          ? '((Salário Base ÷ 30 dias) × Dias Trabalhados) × Percentual de Adiantamento'
           : 'Salário Base × Percentual de Adiantamento',
         passoAPasso: semAdiantamentoPosDia15
           ? [
               `Data de Admissão: ${propAdm.dataAdmissaoFormatada} (posterior ao fechamento da quinzena — dia 15).`,
-              `Dias trabalhados no mês da admissão: ${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias.`,
+              `Dias trabalhados na base comercial (30d): ${propAdm.diasTrabalhados}/30 dias.`,
               `Não há adiantamento quinzenal devido no mês de ingresso após o dia 15; a remuneração proporcional será quitada integralmente na folha mensal.`
             ]
           : propAdm.proporcionalAdmissao
           ? [
-              `Data de Admissão: ${propAdm.dataAdmissaoFormatada} (${propAdm.diasTrabalhados}/${propAdm.diasNoMes} dias no mês).`,
-              `Salário proporcional do mês: (R$ ${salarioBase.toFixed(2)} ÷ ${propAdm.diasNoMes}) × ${propAdm.diasTrabalhados} = R$ ${baseAdiantamento.toFixed(2)}`,
+              `Data de Admissão: ${propAdm.dataAdmissaoFormatada} (${propAdm.diasTrabalhados}/30 dias no mês comercial).`,
+              `Salário proporcional do mês: (R$ ${salarioBase.toFixed(2)} ÷ 30) × ${propAdm.diasTrabalhados} = R$ ${baseAdiantamento.toFixed(2)}`,
               `Percentual contratual/normativo: ${percentual}%`,
               `Cálculo: R$ ${baseAdiantamento.toFixed(2)} × ${(percentual / 100).toFixed(2)} = R$ ${valorAdiantamento.toFixed(2)}`,
               `Não há desconto de INSS nem IRRF no pagamento quinzenal; a compensação ocorre na folha mensal.`
@@ -998,16 +1000,16 @@ export function processarFolhaEmpregado(
         ? 'Bolsa-Auxílio de Estágio (Lei 11.788/08)'
         : 'Salário Base Mensal',
       formula: propAdm.proporcionalAdmissao
-        ? '(Salário Contratual ÷ Dias do Mês) × Dias Trabalhados desde a Admissão'
+        ? '(Salário Contratual ÷ 30 dias) × Dias Trabalhados desde a Admissão'
         : ehDiretor
         ? 'Valor fixado em contrato social / ata para o diretor'
         : 'Valor nominal contratado para jornada de 30 dias comerciais',
       passoAPasso: propAdm.proporcionalAdmissao
         ? [
             `Salário contratual mensal: R$ ${salarioBase.toFixed(2)}`,
-            `Data de admissão: ${propAdm.dataAdmissaoFormatada} na competência ${competencia} (${propAdm.diasNoMes} dias corridos no mês)`,
-            `Dias trabalhados no mês da admissão: ${propAdm.diasNoMes} - ${propAdm.admDia} + 1 = ${propAdm.diasTrabalhados} dia(s)`,
-            `Cálculo proporcional (Art. 64 CLT): (R$ ${salarioBase.toFixed(2)} ÷ ${propAdm.diasNoMes}) × ${propAdm.diasTrabalhados} = R$ ${salarioEfetivoMes.toFixed(2)}`,
+            `Data de admissão: ${propAdm.dataAdmissaoFormatada} na competência ${competencia} (mês comercial fixo de 30 dias)`,
+            `Dias trabalhados no mês da admissão (30d): ${propAdm.admDia > 30 ? '1' : `30 - ${propAdm.admDia} + 1`} = ${propAdm.diasTrabalhados} dia(s)`,
+            `Cálculo proporcional (Art. 64 CLT): (R$ ${salarioBase.toFixed(2)} ÷ 30) × ${propAdm.diasTrabalhados} = R$ ${salarioEfetivoMes.toFixed(2)}`,
             ehDiretor
               ? 'Remuneração de sócio/diretor sem vínculo empregatício CLT (11% INSS contribuinte individual; sem FGTS).'
               : ehEstagio
@@ -1093,7 +1095,7 @@ export function processarFolhaEmpregado(
       memoriaCalculo: {
         titulo: `Adicional de Insalubridade Grau ${percInsalub === 40 ? 'Máximo' : percInsalub === 20 ? 'Médio' : 'Mínimo'} (${percInsalub}%)`,
         formula: propAdm.proporcionalAdmissao
-          ? '((Salário Mínimo Nacional × Percentual) ÷ Dias do Mês) × Dias Trabalhados'
+          ? '((Salário Mínimo Nacional × Percentual) ÷ 30 dias) × Dias Trabalhados'
           : 'Salário Mínimo Nacional × Percentual do Grau',
         passoAPasso: propAdm.proporcionalAdmissao
           ? [
@@ -1542,7 +1544,7 @@ export function processarFolhaEmpregado(
       memoriaCalculo: {
         titulo: 'Cota de Salário-Família da Previdência Social (2026)',
         formula: propAdm.proporcionalAdmissao
-          ? '((Quantidade de Filhos × R$ 67,54) ÷ Dias do Mês) × Dias Trabalhados'
+          ? '((Quantidade de Filhos × R$ 67,54) ÷ 30 dias) × Dias Trabalhados'
           : 'Quantidade de Filhos Elegíveis × R$ 67,54',
         passoAPasso: [
           `Remuneração mensal considerada para enquadramento: R$ ${remuneracaoParaSalFam.toFixed(2)} (limite de R$ ${LIMITE_SALARIO_FAMILIA.toFixed(2)})`,
