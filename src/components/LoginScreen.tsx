@@ -32,7 +32,10 @@ import {
   Receipt,
   CalendarCheck,
   FileCheck2,
+  Copy,
+  Check,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 type AuthMode = 'login' | 'register';
 type AuthMethod = 'email' | 'phone';
@@ -75,7 +78,7 @@ function traduzirErroAuth(error: unknown): { mensagem: string; mostrarGuiaProved
     case 'auth/unauthorized-domain':
       return {
         mensagem:
-          'Domínio não autorizado no Firebase Authentication. Adicione este domínio em Authentication > Configurações > Domínios autorizados.',
+          'Este domínio ainda não está autorizado no Firebase Authentication. Copie o domínio abaixo e adicione em Authentication > Configurações > Domínios autorizados no Firebase Console.',
       };
     case 'auth/invalid-email':
       return { mensagem: 'O endereço de e-mail informado é inválido.' };
@@ -145,6 +148,8 @@ export function LoginScreen() {
   const [carregandoSubmit, setCarregandoSubmit] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [avisoProvedor, setAvisoProvedor] = useState(false);
+  const [avisoDominio, setAvisoDominio] = useState(false);
+  const [dominioCopiado, setDominioCopiado] = useState(false);
   const [sucessoMsg, setSucessoMsg] = useState<string | null>(null);
 
   const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
@@ -173,7 +178,34 @@ export function LoginScreen() {
   const limparMensagens = () => {
     setErro(null);
     setAvisoProvedor(false);
+    setAvisoDominio(false);
+    setDominioCopiado(false);
     setSucessoMsg(null);
+  };
+
+  const tratarErroFirebase = (err: unknown) => {
+    const code = (err as { code?: string })?.code;
+    const tratado = traduzirErroAuth(err);
+    setErro(tratado.mensagem);
+    if (code === 'auth/operation-not-allowed') {
+      setAvisoProvedor(true);
+    }
+    if (code === 'auth/unauthorized-domain') {
+      setAvisoDominio(true);
+    }
+  };
+
+  const dominioAtual = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  const handleCopiarDominio = async () => {
+    if (!dominioAtual) return;
+    try {
+      await navigator.clipboard.writeText(dominioAtual);
+      setDominioCopiado(true);
+      setTimeout(() => setDominioCopiado(false), 2500);
+    } catch {
+      // Clipboard indisponível
+    }
   };
 
   const handleTrocarModo = (novoModo: AuthMode) => {
@@ -195,11 +227,7 @@ export function LoginScreen() {
       const credential = await signInWithPopup(auth, googleProvider);
       await syncUserProfile(credential.user);
     } catch (err) {
-      const tratado = traduzirErroAuth(err);
-      setErro(tratado.mensagem);
-      if ((err as { code?: string })?.code === 'auth/operation-not-allowed') {
-        setAvisoProvedor(true);
-      }
+      tratarErroFirebase(err);
     } finally {
       setCarregandoGoogle(false);
     }
@@ -224,11 +252,7 @@ export function LoginScreen() {
         );
         setModoRecuperarSenha(false);
       } catch (err) {
-        const tratado = traduzirErroAuth(err);
-        setErro(tratado.mensagem);
-        if ((err as { code?: string })?.code === 'auth/operation-not-allowed') {
-          setAvisoProvedor(true);
-        }
+        tratarErroFirebase(err);
       } finally {
         setCarregandoSubmit(false);
       }
@@ -259,11 +283,7 @@ export function LoginScreen() {
         });
         await syncUserProfile(credential.user, nomeLimpo.slice(0, 120));
       } catch (err) {
-        const tratado = traduzirErroAuth(err);
-        setErro(tratado.mensagem);
-        if ((err as { code?: string })?.code === 'auth/operation-not-allowed') {
-          setAvisoProvedor(true);
-        }
+        tratarErroFirebase(err);
       } finally {
         setCarregandoSubmit(false);
       }
@@ -273,11 +293,7 @@ export function LoginScreen() {
         const credential = await signInWithEmailAndPassword(auth, emailLimpo, senha);
         await syncUserProfile(credential.user);
       } catch (err) {
-        const tratado = traduzirErroAuth(err);
-        setErro(tratado.mensagem);
-        if ((err as { code?: string })?.code === 'auth/operation-not-allowed') {
-          setAvisoProvedor(true);
-        }
+        tratarErroFirebase(err);
       } finally {
         setCarregandoSubmit(false);
       }
@@ -321,11 +337,7 @@ export function LoginScreen() {
       setSucessoMsg(`Código de verificação enviado por SMS para ${numeroE164}.`);
     } catch (err) {
       limparRecaptcha();
-      const tratado = traduzirErroAuth(err);
-      setErro(tratado.mensagem);
-      if ((err as { code?: string })?.code === 'auth/operation-not-allowed') {
-        setAvisoProvedor(true);
-      }
+      tratarErroFirebase(err);
     } finally {
       setCarregandoSubmit(false);
     }
@@ -357,8 +369,7 @@ export function LoginScreen() {
       }
       await syncUserProfile(credential.user, nomeLimpo ? nomeLimpo.slice(0, 120) : undefined);
     } catch (err) {
-      const tratado = traduzirErroAuth(err);
-      setErro(tratado.mensagem);
+      tratarErroFirebase(err);
     } finally {
       setCarregandoSubmit(false);
     }
@@ -553,6 +564,40 @@ export function LoginScreen() {
                   <p className="text-[11px] text-rose-700 dark:text-rose-300 pl-6 leading-relaxed">
                     Dica para o administrador: abra o Console do Firebase &rarr; Authentication &rarr; Método de login e habilite os provedores <strong>E-mail/senha</strong> e <strong>Telefone</strong>.
                   </p>
+                )}
+                {avisoDominio && dominioAtual && (
+                  <div className="pl-6 space-y-2 pt-1">
+                    <div className="flex items-center justify-between gap-2 bg-white/80 dark:bg-slate-900/80 border border-rose-200 dark:border-rose-800 rounded-lg px-2.5 py-1.5">
+                      <code className="text-[11px] font-mono text-slate-900 dark:text-slate-100 truncate">
+                        {dominioAtual}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={handleCopiarDominio}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                      >
+                        {dominioCopiado ? (
+                          <>
+                            <Check className="w-3 h-3" />
+                            Copiado
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            Copiar
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <a
+                      href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block text-[11px] font-bold text-rose-800 dark:text-rose-200 underline hover:opacity-80"
+                    >
+                      Abrir Domínios autorizados no Firebase Console &rarr;
+                    </a>
+                  </div>
                 )}
               </div>
             )}
