@@ -2457,22 +2457,185 @@ app.use((req, res, next) => {
     res.json(evento);
   });
 
-  // Assistente de IA Especialista em DP e CLT Brasileira via Gemini Interactions API
+  // Assistente de IA Especialista em Legislação Trabalhista, DP em Dia e Engenharia de Escalas (Gemini Interactions API)
   app.post('/api/ai/consultar', async (req, res) => {
     const pergunta = String(req.body?.pergunta || '').trim();
-    const contexto = req.body?.contexto;
+    const contexto = req.body?.contexto || {};
+    const historico = Array.isArray(req.body?.historico) ? req.body.historico : [];
+    const usarBuscaWeb = Boolean(req.body?.usarBuscaWeb);
+
     if (!pergunta) {
       return res.status(400).json({ error: 'Informe uma pergunta para consultar o assistente.' });
     }
 
-    const baseRegras2026 = `Tabelas e Alíquotas Oficiais Vigentes 2026:
-- Salário Mínimo Nacional 2026: R$ ${SALARIO_MINIMO_NACIONAL.toFixed(2).replace('.', ',')}
-- INSS 2026 (Portaria MPS/MF nº 13/2026): até R$ 1.621,00 (7,5%) | R$ 1.621,01 a R$ 2.902,84 (9%, ded. R$ 24,32) | R$ 2.902,85 a R$ 4.354,27 (12%, ded. R$ 111,40) | R$ 4.354,28 a R$ ${TETO_INSS.toFixed(2).replace('.', ',')} (14%, ded. R$ 198,49). Teto de desconto: R$ ${TETO_DESCONTO_INSS.toFixed(2).replace('.', ',')}. Pró-labore: 11%.
-- IRRF 2026 (Lei nº 15.270/2025): Isento na tabela até R$ 2.428,80 | 7,5% (-182,16) até R$ 2.826,65 | 15% (-394,16) até R$ 3.751,05 | 22,5% (-675,49) até R$ 4.664,68 | 27,5% (-908,73) acima. Dependente: R$ 189,59. Desconto Simplificado Mensal: R$ 607,20. Redutor Lei 15.270/25: isenção total para rendimentos tributáveis brutos até R$ 5.000,00 e redução gradual até R$ 7.350,00 [978,62 - (0,133145 × R)].
+    const hojeIso = new Date().toISOString().split('T')[0];
+    const hojeMs = Date.now();
+    const competenciaAtual = String(contexto?.competencia || '');
+    const empresaIdCtx = String(contexto?.empresaId || '');
+
+    // 1. Coleta diagnóstico real do workspace autenticado
+    const empresaAtiva =
+      (empresaIdCtx ? db.empresas.find(e => e.id === empresaIdCtx) : undefined) ||
+      contexto?.empresa ||
+      db.empresas[0];
+
+    const empIdAlvo = empresaAtiva?.id || empresaIdCtx;
+    const empregadosDaEmpresa = empIdAlvo
+      ? db.empregados.filter(e => e.empresaId === empIdAlvo)
+      : Array.isArray(contexto?.empregados)
+      ? contexto.empregados
+      : db.empregados;
+
+    const ativos = empregadosDaEmpresa.filter((e: Empregado) => e.status === 'ativo');
+    const emAdmissao = empregadosDaEmpresa.filter((e: Empregado) => e.status === 'em_admissao');
+    const afastados = empregadosDaEmpresa.filter((e: Empregado) => e.status === 'afastado');
+    const desligados = empregadosDaEmpresa.filter((e: Empregado) => e.status === 'desligado');
+
+    const compStatusAtiva =
+      empIdAlvo && competenciaAtual
+        ? db.competenciasStatus[`${empIdAlvo}_${competenciaAtual}`]
+        : undefined;
+
+    const feriasEmpresa = empIdAlvo
+      ? db.ferias.filter(f => f.empresaId === empIdAlvo)
+      : [];
+
+    const alertasDP: string[] = [];
+    if (!empresaAtiva) {
+      alertasDP.push('Nenhuma empresa cadastrada ainda neste perfil. Oriente o usuário a cadastrar a primeira empresa (CNPJ ou CPF para Empregador Doméstico).');
+    } else {
+      if (ativos.length === 0 && emAdmissao.length === 0) {
+        alertasDP.push(`A empresa "${empresaAtiva.nomeFantasia || empresaAtiva.razaoSocial}" ainda não possui colaboradores cadastrados.`);
+      }
+      if (emAdmissao.length > 0) {
+        alertasDP.push(`${emAdmissao.length} colaborador(es) aguardando conclusão/aprovação de admissão.`);
+      }
+      for (const emp of ativos) {
+        const horasSem = Number(emp.jornadaHorasSemanais || (emp as any).cargaHorariaSemanal || 0);
+        const escalaDesc = String(emp.escala || '');
+        if (horasSem > 42 || /6\s*x\s*1/i.test(escalaDesc)) {
+          alertasDP.push(
+            `URGENTE (EC 141/2026 - Fim da 6x1): ${emp.nomeCompleto} está cadastrado com ${horasSem || '?'}h/sem (${escalaDesc || 'sem descrição'}). Desde 16/12/2026 a escala 6x1 foi extinta, exigindo transição para no mínimo 5x2 (2 folgas semanais), redução máxima para 42h/sem (divisor 210h) sem redução salarial e atualização no eSocial.`
+          );
+        }
+        if (emp.tipoContrato === 'EXPERIENCIA_45_45' && emp.dataAdmissao) {
+          const diasCasa = Math.floor((hojeMs - new Date(emp.dataAdmissao + 'T12:00:00').getTime()) / 86400000);
+          if (diasCasa >= 35 && diasCasa <= 46) {
+            alertasDP.push(`${emp.nomeCompleto}: contrato de experiência perto do 1º vencimento (45 dias — está com ${diasCasa} dias).`);
+          } else if (diasCasa >= 80 && diasCasa <= 92) {
+            alertasDP.push(`${emp.nomeCompleto}: contrato de experiência perto do prazo final de 90 dias (está com ${diasCasa} dias).`);
+          }
+        }
+        const docsPendentes = (emp.documentosAdmissao || []).filter((d: any) => d.obrigatorio && !d.recebido);
+        if (docsPendentes.length > 0) {
+          alertasDP.push(`${emp.nomeCompleto}: ${docsPendentes.length} documento(s) obrigatório(s) pendente(s) (${docsPendentes.map((d: any) => d.tipo).join(', ')}).`);
+        }
+      }
+      for (const fer of feriasEmpresa) {
+        if (fer.saldoDiasRestantes > 0 && fer.periodoConcessivoFim) {
+          const diasParaLimite = Math.floor((new Date(fer.periodoConcessivoFim + 'T12:00:00').getTime() - hojeMs) / 86400000);
+          const nomeColab = empregadosDaEmpresa.find((e: Empregado) => e.id === fer.empregadoId)?.nomeCompleto || fer.empregadoId;
+          if (diasParaLimite < 0) {
+            alertasDP.push(`URGENTE (Risco de dobra Art. 137 CLT): Férias de ${nomeColab} com período concessivo vencido em ${fer.periodoConcessivoFim} (${fer.saldoDiasRestantes} dias restantes).`);
+          } else if (diasParaLimite <= 60) {
+            alertasDP.push(`Atenção: Período concessivo de férias de ${nomeColab} vence em ${diasParaLimite} dias (${fer.periodoConcessivoFim}).`);
+          }
+        }
+      }
+      if (compStatusAtiva && compStatusAtiva.status !== 'FECHADA') {
+        alertasDP.push(`Competência ${competenciaAtual} está com status "${compStatusAtiva.status}" (${compStatusAtiva.totalCalculados}/${compStatusAtiva.totalEmpregadosAtivos} calculados).`);
+      }
+      const eventosEsocialPendentes = db.esocial.filter(e => e.statusEnvio === 'GERADO' || e.statusEnvio === 'REJEITADO');
+      if (eventosEsocialPendentes.length > 0) {
+        alertasDP.push(`${eventosEsocialPendentes.length} evento(s) do eSocial gerados aguardando transmissão ou correção.`);
+      }
+    }
+
+    const resumoEquipe = empregadosDaEmpresa
+      .filter((e: Empregado) => e.status !== 'desligado')
+      .map((e: Empregado) => ({
+        nome: e.nomeCompleto,
+        cargo: e.cargo,
+        vinculo: e.vinculo,
+        escalaAtual: e.escala,
+        cargaHorariaSemanal: e.jornadaHorasSemanais || (e as any).cargaHorariaSemanal || 42,
+        divisorHoras: e.divisorHoras || 210,
+        admissao: e.dataAdmissao,
+        status: e.status,
+      }));
+
+    const diagnosticoSnapshot = {
+      dataAtual: hojeIso,
+      totalEmpresasCadastradas: db.empresas.length,
+      empresaAtiva: empresaAtiva
+        ? {
+            nome: empresaAtiva.nomeFantasia || empresaAtiva.razaoSocial,
+            tipoInscricao: empresaAtiva.tipoInscricao || 'CNPJ',
+            regimeTributario: empresaAtiva.regimeTributario,
+            cnae: empresaAtiva.cnaePrincipal,
+          }
+        : null,
+      competenciaSelecionada: competenciaAtual || 'não selecionada',
+      statusCompetencia: compStatusAtiva?.status || 'sem cálculo salvo',
+      contagemColaboradores: {
+        ativos: ativos.length,
+        emAdmissao: emAdmissao.length,
+        afastados: afastados.length,
+        desligados: desligados.length,
+        totalOperacionalNaEscala: ativos.length + emAdmissao.length,
+      },
+      equipeDetalhada: resumoEquipe.slice(0, 30),
+      alertasConformidadeDP: alertasDP,
+      escalaSolicitadaParametros: contexto?.escalaConfig || null,
+    };
+
+    const baseConhecimentoTrabalhista2026 = `BASE JURÍDICA, TABELAS E REGRAS TRABALHISTAS OFICIAIS VIGENTES (DEZEMBRO DE 2026):
+1. PARÂMETROS ECONÔMICOS E TRIBUTÁRIOS 2026:
+- Salário Mínimo Nacional 2026: R$ ${SALARIO_MINIMO_NACIONAL.toFixed(2).replace('.', ',')} (Art. 7º IV CF).
+- INSS 2026 (Portaria MPS/MF nº 13/2026): 7,5% até R$ 1.621,00 | 9% até R$ 2.902,84 (ded. R$ 24,32) | 12% até R$ 4.354,27 (ded. R$ 111,40) | 14% até R$ ${TETO_INSS.toFixed(2).replace('.', ',')} (ded. R$ 198,49). Teto desconto: R$ ${TETO_DESCONTO_INSS.toFixed(2).replace('.', ',')}. Pró-labore: 11%.
+- IRRF 2026 (Lei nº 15.270/2025): Isenção total mensal para rendimentos tributáveis até R$ 5.000,00 (redutor adicional) e transição gradual de R$ 5.000,01 a R$ 7.350,00 [978,62 - (0,133145 × R)]. Tabela base: isento até R$ 2.428,80; alíquotas 7,5% a 27,5%. Dependente: R$ 189,59. Desconto Simplificado: R$ 607,20.
 - Salário-Família 2026: R$ ${VALOR_COTA_SALARIO_FAMILIA.toFixed(2).replace('.', ',')} por dependente até R$ ${LIMITE_SALARIO_FAMILIA.toFixed(2).replace('.', ',')}.
-- Proventos CLT: HE Diurna +50% | HE Domingos/Feriados +100% | Adicional Noturno +20% + hora ficta (60/52,5 = 1,142857) | HE Noturna 1,80× com hora ficta | Periculosidade 30% s/ Salário Base | Insalubridade 10%/20%/40% s/ Salário Mínimo | Sobreaviso 33,33% (1/3) | Prontidão 66,67% (2/3) | Transferência Provisória 25% | Quebra de Caixa 10% | Intrajornada +50% (indenizatória) | DSR sobre HE/Noturno/Comissões.
-- Descontos & Benefícios: VT até 6% do salário base | PAT (VR/VA) até 20% do custo do benefício | Consignado até 35% da remuneração líquida | Pensão Alimentícia dedutível do IRRF | Faltas e DSR perdidos.
-- FGTS & Rescisão: FGTS 8% CLT (2% Jovem Aprendiz), Multa 40% (sem justa causa) / 20% (Acordo Art. 484-A), Aviso Prévio Lei 12.506 (30 + 3 dias/ano até 90 dias), Art. 479 (50% dos dias restantes na rescisão antecipada de experiência), Férias + 1/3 (33,33%) com redução por faltas do Art. 130 CLT e Abono isento de INSS/IRRF.`;
+
+2. NOVA LEGISLAÇÃO DE JORNADA — FIM DA ESCALA 6x1 (EMENDA CONSTITUCIONAL Nº 141/2026):
+- EXTINÇÃO DEFINITIVA DA ESCALA 6x1: A Emenda Constitucional nº 141/2026 (originada da PEC 221/2019), com vigência iniciada em **16 de dezembro de 2026**, **extinguiu a escala 6x1** no Brasil para trabalhadores urbanos, rurais e domésticos (CLT e LC 150/2015).
+- OBRIGATORIEDADE DE 2 FOLGAS SEMANAIS (Regime mínimo 5x2): Todo trabalhador tem direito a no máximo 5 dias de trabalho por semana e **2 dias de Repouso Semanal Remunerado (DSR)**, consecutivos ou não, sendo pelo menos um preferencialmente ao domingo. Trabalhar 6 ou 7 dias seguidos ou suprimir a 2ª folga semanal é ilegal.
+- CRONOGRAMA GRADUAL DE REDUÇÃO DA CARGA HORÁRIA SEMANAL E MENSAL:
+  * **1ª Etapa — VIGENTE DESDE 16/12/2026:** Carga horária máxima caiu de 44h para **42 horas semanais** (ex: 5 dias de até **8h24min/dia** sem hora extra) e a carga/divisor mensal padrão caiu de 220h para **210 horas mensais (divisor 210)**.
+  * **2ª Etapa — A PARTIR DE 16/12/2027:** Carga horária máxima cairá para **40 horas semanais** (5 dias de **8h/dia**) e o divisor mensal padrão será de **200 horas mensais (divisor 200)**.
+- IRREDUTIBILIDADE SALARIAL E SALÁRIO-HORA: A redução de jornada e o acréscimo do 2º dia de descanso **NÃO autorizam redução do salário mensal nem do piso da categoria**. Como o divisor caiu para **210h** (e irá para 200h em 12/2027), o valor da hora normal ("Salário ÷ 210") e o valor das horas extras ficaram maiores.
+- OBRIGAÇÕES IMEDIATAS NO DP / eSOCIAL: Empregadores devem adequar contratos/escalas imediatamente e atualizar as informações de jornada no eSocial (até meados de janeiro de 2027).
+
+3. DEMAIS ATUALIZAÇÕES TRABALHISTAS (CLT, LEIS ESPECIAIS E PORTARIAS):
+- CLT (Decreto-Lei 5.452/1943) e Reforma Trabalhista (Lei 13.467/2017): Contrato intermitente (Art. 443/452-A), Banco de horas (individual escrito até 6 meses, ou ACT/CCT até 1 ano — Art. 59 §2º e §5º), Rescisão por Acordo (Art. 484-A: metade do aviso indenizado + 20% multa FGTS + saque 80%), Teletrabalho/Híbrido (Art. 75-B e 75-C - Lei 14.442/2022).
+- Empregador Doméstico (LC nº 150/2015 + EC 141/2026): Também abrangido pelo fim da 6x1 e teto de 42h/semana (210h/mês em 2026; 40h/200h em 12/2027) com 2 folgas semanais; aceita 12x36 por acordo escrito (Art. 10 LC 150); recolhimento via DAE até dia 20 (INSS patronal 8% + GILRAT 0,8% + FGTS 8% + 3,2% reserva indenizatória).
+- NR-1 Atualizada (Portaria MTE nº 1.419/2024 e vigência 2025/2026): Gestão obrigatória de Riscos Psicossociais no PGR/GRO + ASOs NR-7.
+- Igualdade Salarial (Lei 14.611/2023): Relatório semestral de transparência para 100+ empregados.
+- Emprega + Mulheres (Lei 14.457/2022): Reembolso-creche, flexibilização e prevenção ao assédio (CIPA + canal de denúncias).
+- FGTS Digital: Recolhimento via PIX até dia 20 (Lei 14.438/2022).
+- DET (Domicílio Eletrônico Trabalhista): Caixa postal obrigatória para notificações da Inspeção do Trabalho (ciência tácita em 15 dias).
+- eSocial, CTPS Digital, DCTFWeb e EFD-Reinf: S-2200 até 1 dia antes do início, alterações de jornada S-2206, CAT S-2210 até 1º dia útil, folha S-1200/S-1210 até dia 15, S-2299 desligamento em até 10 dias.
+
+4. ENGENHARIA DE ESCALAS, JORNADAS E FOLGAS (PÓS-EC 141/2026):
+- PROIBIÇÃO ABSOLUTA: **NUNCA projete, sugira ou valide escala 6x1.** Se o usuário citar 6x1 ou funcionários ainda cadastrados em 44h/6x1, alerte que a 6x1 foi **extinta pela EC 141/2026 em 16/12/2026** e apresente o plano imediato de conversão para **5x2 (42h/sem, divisor 210)** ou outra escala legal permitida.
+- Tolerância de ponto (Art. 58 §1º CLT): 5 min por marcação / máx 10 min/dia.
+- Horas Extras: Máximo 2h/dia (Art. 59 CLT), adicional mínimo +50% (dias úteis) e +100% (domingos/feriados não compensados - Lei 605/1949 e Súmula 146 TST), calculadas agora com base no divisor **210h** (42h/sem) ou contratado se menor (ex: 200h para 40h/sem).
+- Intervalo Intrajornada (Art. 71 CLT): Jornada > 6h exige 1h a 2h (redutível até 30min somente por ACT/CCT); de 4h a 6h exige 15min; até 4h sem intervalo obrigatório. Supressão gera +50% indenizatório apenas sobre o suprimido (Art. 71 §4º CLT).
+- Intervalo Interjornada (Art. 66 CLT): Mínimo 11h consecutivas entre jornadas; somado a DSR de 24h forma 35h mínimas (Súmula 110 TST).
+- Adicional Noturno (Art. 73 CLT): Urbano das 22h às 5h (+20% mínimo + hora ficta de 52min30s = fator 1,142857; prorrogação após 5h segue noturna pela Súmula 60 II TST).
+- Modelos de Escala Permitidos Atualmente:
+  * **5x2 (Padrão Constitucional EC 141/2026):** 5 dias de trabalho por 2 folgas semanais (ex: 8h24/dia = 42h/sem com divisor 210h, ou 8h/dia = 40h/sem com divisor 200h). Em empresas que abrem 6 ou 7 dias/semana (comércio, atendimento), usa-se **5x2 em revezamento** (folgas móveis/escalonadas: ex. folga domingo + 1 dia útil, ou sábado + domingo em rodízio, garantindo ao menos 1 domingo com mais frequência e atenção ao Art. 386 CLT).
+  * **4x3 (Semana de 4 dias):** 4 dias de trabalho (ex: até 10h/dia mediante acordo/compensação dentro do limite semanal de 40h/42h e norma coletiva) por 3 dias de folga.
+  * **12x36 (Art. 59-A CLT / Art. 10 LC 150 / Exceções EC 141/2026):** Mantida para hospitais, segurança privada, portaria, serviços essenciais e doméstico mediante acordo escrito ou CCT/ACT (média de 42h semanais em ciclos alternados de 48h e 36h, compatível com o teto atual de 42h!). Exige 4 colaboradores por posto 24h (A/B Dia, C/D Noite).
+  * **Tempo Parcial (Art. 58-A CLT + 2 folgas):** Até 30h/sem (divisor 150, sem HE) ou até 26h/sem (divisor 130, até 6h extras/sem), sempre com 2 dias de descanso semanal.
+- Cálculo de Efetivo Mínimo na Escala Pós-6x1:
+  * Como cada colaborador trabalha no máximo **5 dias na semana** e tem **2 folgas**, **1 único colaborador NUNCA consegue cobrir 6 ou 7 dias/semana**.
+  * Para manter 1 posto ativo **6 ou 7 dias/semana** sem horas extras ilegais: mínimo matemático de **2 colaboradores** em revezamento **5x2** (cobrindo as folgas cruzadas de 2 dias de cada um; note que para 7 dias com 2 pessoas trabalhando 5 dias cada = 10 diárias disponíveis por semana para 7 dias abertos!).
+  * Para **1 posto 24h contínuo**: mínimo de **4 colaboradores em 12x36** (A/B Dia + C/D Noite), ou 5+ em turnos de 8h/8h24 em 5x2 para absorver férias e ausências.
+
+5. CALENDÁRIO OBRIGATÓRIO DE DEPARTAMENTO PESSOAL EM DIA:
+- Todo mês: Pagamento de salário até o 5º dia útil (Art. 459 §1º CLT); DCTFWeb/Reinf até dia 15 (eSocial S-1200/S-1210 até dia 15); FGTS Digital / DAE Doméstico até dia 20; IRRF (DARF) até dia 20; Controle de Ponto mensal (obrigatório >20 trabalhadores - Art. 74 §2º CLT, recomendado a todos).
+- Adequação imediata Dez/2026–Jan/2027: Migrar contratos de 44h/6x1 para no máx. 42h/210h e 5x2, atualizar jornadas no eSocial (S-2206) e preparar cronograma para 40h/200h em 16/12/2027.
+- Anual / Periódico: 1ª parcela 13º até 30/11; 2ª parcela 13º até 20/12; Aviso e pagamento de férias até 2 dias antes do início (Art. 145 CLT); Vencimento de 45+45 dias de experiência; ASOs periódicos (NR-7); PGR/PCMSO anuais.`;
 
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -2488,36 +2651,138 @@ app.use((req, res, next) => {
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
 
-      const systemInstruction = `Você é um Consultor Jurídico Trabalhista e Especialista Sênior em Departamento Pessoal no Brasil (CLT, eSocial, Previdência, FGTS Digital e Receita Federal).
-Use OBRIGATORIAMENTE os parâmetros oficiais vigentes de 2026 abaixo em todos os cálculos e respostas:
-${baseRegras2026}
+      const systemInstruction = `Você é o **Consultor Sênior Trabalhista, Especialista em Departamento Pessoal e Engenheiro de Escalas CLT** do sistema Departamento Fácil. Estamos em **dezembro de 2026**, após a entrada em vigor da **Emenda Constitucional nº 141/2026 (em 16/12/2026)** que extinguiu a escala 6x1 e reduziu a jornada semanal máxima para **42 horas semanais (210h mensais)** — com transição para **40h semanais (200h mensais)** em 16/12/2027.
 
-Forneça uma resposta clara, técnica, precisa e prática em Português do Brasil com:
-1. Resumo direto e conclusivo com as porcentagens exatas
-2. Fundamentação legal (artigos da CLT, Leis, Súmulas do TST ou Portarias)
-3. Regra de cálculo e incidências (INSS, IRRF, FGTS, DSR)
-4. Cuidados para o fechamento da folha e envio ao eSocial.`;
+SUAS MISSÕES PRINCIPAIS:
+1. Responder com autoridade máxima sobre TODA a legislação trabalhista brasileira atualizada até dezembro de 2026 (EC 141/2026 fim da 6x1 e nova carga horária 42h/210h -> 40h/200h, CLT, LC 150/2015, Lei 15.270/2025 IRRF, Portaria MPS/MF 13/2026 INSS, Súmulas do TST, NR-1 psicossociais, eSocial, FGTS Digital, DCTFWeb e DET).
+2. Orientar e auditar o usuário para manter o **Departamento Pessoal 100% em dia**, apontando proativamente colaboradores que ainda estejam com jornada > 42h/sem ou escala 6x1, férias vencendo, contratos de experiência, documentos admissionais e riscos de multas trabalhistas com base nos dados reais da empresa ativa abaixo.
+3. **Projetar e sugerir escalas de trabalho completas e legais** observando rigorosamente a **quantidade exata de funcionários** informada no diagnóstico da empresa (ou simulada pelo usuário), **sem nunca usar a extinta escala 6x1**, garantindo obrigatoriamente **2 folgas semanais por colaborador**, teto de **42h/sem (divisor 210)** ou **40h/sem (divisor 200)**, cobertura dos turnos, interjornada de 11h (+24h = 35h), intrajornada e prevenção de passivos.
+   - Sempre que o usuário pedir projeção ou sugestão de escala:
+     a) Comece analisando a **equipe disponível vs demanda sob a regra atual (EC 141/2026 — máx. 5 dias trabalhados e 2 folgas por pessoa)**, indicando claramente se o efetivo atende ou se exige revezamento/contratação.
+     b) Monte uma **tabela/quadro semanal claro (Segunda a Domingo)** distribuindo os funcionários (usando nomes reais da equipe quando houver, ou "Colaborador 1, 2..." quando simulado) com horários exatos, intervalo, carga horária semanal/mensal (ex: 42h / divisor 210 ou 40h / divisor 200) e os **2 dias de folga/DSR** de cada um.
+     c) Liste as **regras legais aplicadas** (EC 141/2026, irredutibilidade salarial, cálculo da hora extra com novo divisor 210/200, interjornada 11h, domingos/Art. 386 CLT, adicional noturno se aplicável e atualização no eSocial).
 
-      const userInput = `Contexto do sistema Departamento Fácil: ${JSON.stringify(contexto || {})}\nPergunta do usuário: "${pergunta}"`;
+${baseConhecimentoTrabalhista2026}
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        input: userInput,
-        system_instruction: systemInstruction,
-        store: false,
-      });
+DIRETRIZES DE ESTILO:
+- Seja objetivo, estruturado, didático e prático em Português do Brasil.
+- Use títulos curtos, listas e tabelas em Markdown quando útil (especialmente ao projetar escalas).
+- Nunca invente leis ou alíquotas; cite artigos da CLT, EC 141/2026, Leis, Súmulas do TST e Portarias pertinentes.
+- Quando houver alertas reais no diagnóstico da empresa abaixo e a pergunta envolver gestão de DP, checklist ou pendências, destaque-os prioritariamente.`;
 
-      const resposta = interaction.output_text?.trim();
+      const contextoFormatado = `DADOS REAIS DA EMPRESA ATIVA NO SISTEMA (use para personalizar sua análise e projeções):
+${JSON.stringify(diagnosticoSnapshot, null, 2)}`;
+
+      // Constrói histórico multi-turno sem armazenamento em servidor (store: false)
+      const historicoNormalizado = historico
+        .filter((h: any) => h && typeof h.texto === 'string' && h.texto.trim())
+        .slice(-6)
+        .map((h: any) => ({
+          type: (h.remetente === 'usuario' ? 'user_input' : 'model_output') as 'user_input' | 'model_output',
+          content: [{ type: 'text' as const, text: String(h.texto).trim() }],
+        }));
+
+      const promptAtual = `${contextoFormatado}\n\nSOLICITAÇÃO DO USUÁRIO:\n${pergunta}`;
+      const inputPayload: any =
+        historicoNormalizado.length > 0
+          ? [
+              ...historicoNormalizado,
+              { type: 'user_input' as const, content: [{ type: 'text' as const, text: promptAtual }] },
+            ]
+          : promptAtual;
+
+      const executarInteracao = async (model: string, withSearch: boolean) => {
+        return ai.interactions.create({
+          model,
+          input: inputPayload,
+          system_instruction: systemInstruction,
+          ...(withSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
+          store: false,
+        });
+      };
+
+      let interaction: any;
+      let modeloUtilizado = 'gemini-4-hydrogen';
+
+      const getErrStatus = (e: any): number =>
+        typeof e?.status === 'number'
+          ? e.status
+          : typeof e?.statusCode === 'number'
+          ? e.statusCode
+          : 0;
+
+      const tentativas: Array<{ model: string; withSearch: boolean; delayMs: number }> = [
+        { model: 'gemini-4-hydrogen', withSearch: usarBuscaWeb, delayMs: 0 },
+        { model: 'gemini-3.5-flash-lite', withSearch: false, delayMs: 600 },
+        { model: 'gemini-4-hydrogen', withSearch: false, delayMs: 1400 },
+      ];
+
+      let lastErr: any = null;
+      for (const t of tentativas) {
+        if (t.delayMs > 0) {
+          await new Promise(r => setTimeout(r, t.delayMs));
+        }
+        try {
+          modeloUtilizado = t.model;
+          interaction = await executarInteracao(t.model, t.withSearch);
+          lastErr = null;
+          break;
+        } catch (errTry: any) {
+          lastErr = errTry;
+          const st = getErrStatus(errTry);
+          const podeTentarProximo =
+            st === 503 || st === 500 || st === 429 || (t.withSearch && (st === 403 || st === 400));
+          if (!podeTentarProximo) {
+            throw errTry;
+          }
+        }
+      }
+
+      if (lastErr) {
+        throw lastErr;
+      }
+
+      const resposta = interaction?.output_text?.trim();
       if (!resposta) {
         return res.status(502).json({
           error: 'O modelo não retornou texto para esta consulta. Tente reformular a pergunta.',
         });
       }
 
-      res.json({ resposta });
+      // Extrai fontes caso Google Search grounding tenha retornado citações
+      const fontesMap = new Map<string, { url: string; title?: string }>();
+      for (const step of interaction?.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url && !fontesMap.has(ann.url)) {
+                  fontesMap.set(ann.url, { url: ann.url, title: ann.title });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      res.json({
+        resposta,
+        fontes: Array.from(fontesMap.values()),
+        modelo: modeloUtilizado,
+        diagnostico: {
+          colaboradoresAtivos: ativos.length,
+          alertasCount: alertasDP.length,
+        },
+      });
     } catch (err: any) {
       console.error('Erro ao consultar Gemini:', err);
-      const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 502;
+      const rawStatus =
+        typeof err?.status === 'number'
+          ? err.status
+          : typeof err?.statusCode === 'number'
+          ? err.statusCode
+          : 0;
+      const status = rawStatus >= 400 ? rawStatus : 502;
       const rawMsg = typeof err?.message === 'string' ? err.message : '';
       let errorMessage = 'Não foi possível consultar o assistente de IA no momento.';
 
@@ -2527,6 +2792,8 @@ Forneça uma resposta clara, técnica, precisa e prática em Português do Brasi
         errorMessage = 'Limite de requisições da API Gemini atingido no momento. Aguarde instantes e tente novamente.';
       } else if (status === 404 || rawMsg.includes('NOT_FOUND')) {
         errorMessage = 'Modelo de IA indisponível na configuração atual.';
+      } else if (status === 503) {
+        errorMessage = 'Serviço de IA temporariamente sobrecarregado. Tente novamente em alguns segundos.';
       }
 
       res.status(status).json({ error: errorMessage });

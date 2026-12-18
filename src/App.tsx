@@ -3986,6 +3986,11 @@ export default function App() {
         isOpen={modalIAAberto}
         onClose={() => setModalIAAberto(false)}
         competenciaAtual={competenciaAtiva}
+        empresaAtiva={empresaAtiva}
+        empregados={empregados}
+        periodosFerias={periodosFerias}
+        folhaStatus={folhaData?.competencia?.status}
+        esocialEventos={esocialEventos}
       />
 
       {/* 8.0 Modal de Direitos Trabalhistas & Alíquotas CLT 2026 */}

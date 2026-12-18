@@ -50,9 +50,9 @@ export const NewEmployeeModal: React.FC<Props> = ({
   const [departamento, setDepartamento] = useState('Tecnologia');
   const [centroDeCusto, setCentroDeCusto] = useState('CC-01 TI & Inovação');
   const [salarioBase, setSalarioBase] = useState<number>(3800);
-  const [jornadaHorasSemanais, setJornadaHorasSemanais] = useState<number>(40);
-  const [divisorHoras, setDivisorHoras] = useState<number>(200);
-  const [escala, setEscala] = useState('Segunda a Sexta (09:00 às 18:00)');
+  const [jornadaHorasSemanais, setJornadaHorasSemanais] = useState<number>(42);
+  const [divisorHoras, setDivisorHoras] = useState<number>(210);
+  const [escala, setEscala] = useState('5x2 — Segunda a Sexta (08:00 às 17:24 • 2 folgas)');
   const [dataPrevisaoInicio, setDataPrevisaoInicio] = useState(new Date().toISOString().split('T')[0]);
 
   // Benefícios
@@ -529,21 +529,33 @@ export const NewEmployeeModal: React.FC<Props> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Jornada Semanal</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Jornada Semanal (EC 141/2026)</label>
                   <select
                     value={jornadaHorasSemanais}
                     onChange={e => {
                       const h = Number(e.target.value);
                       setJornadaHorasSemanais(h);
-                      setDivisorHoras(h === 44 ? 220 : h === 40 ? 200 : 180);
+                      const mapaDivisor: Record<number, number> = {
+                        42: 210,
+                        40: 200,
+                        36: 180,
+                        30: 150,
+                        26: 130,
+                        44: 220,
+                      };
+                      setDivisorHoras(mapaDivisor[h] || Math.round(h * 5));
                     }}
                     className="w-full text-xs border border-slate-300 rounded-lg p-2.5 bg-white"
                   >
-                    <option value={44}>44h semanais (Divisor 220)</option>
-                    <option value={40}>40h semanais (Divisor 200)</option>
+                    <option value={42}>42h semanais (Divisor 210 — Teto vigente 12/2026)</option>
+                    <option value={40}>40h semanais (Divisor 200 — 5x2 / Meta 2027)</option>
                     <option value={36}>36h semanais (Divisor 180)</option>
-                    <option value={30}>30h semanais (Divisor 150 - Estágio)</option>
+                    <option value={30}>30h semanais (Divisor 150 - Parcial / Estágio)</option>
+                    <option value={26}>26h semanais (Divisor 130 - Parcial Art. 58-A)</option>
                   </select>
+                  <span className="block text-[10px] text-slate-500 mt-1">
+                    Escala 6x1 extinta em 16/12/2026; obrigatório mínimo 5x2 (2 folgas).
+                  </span>
                 </div>
                 <div className="md:col-span-2">
                   <label className="block text-xs font-bold text-slate-700 mb-1">Escala / Horário de Trabalho</label>
@@ -551,6 +563,7 @@ export const NewEmployeeModal: React.FC<Props> = ({
                     type="text"
                     value={escala}
                     onChange={e => setEscala(e.target.value)}
+                    placeholder="Ex: 5x2 — Seg a Sex (08:00 às 17:24) ou Revezamento 5x2"
                     className="w-full text-xs border border-slate-300 rounded-lg p-2.5 bg-white"
                   />
                 </div>

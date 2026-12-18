@@ -2618,13 +2618,30 @@ export const api = {
     );
   },
 
-  async consultarIA(pergunta: string, contexto?: any): Promise<{ resposta: string }> {
+  async consultarIA(
+    pergunta: string,
+    contexto?: any,
+    opcoes?: {
+      historico?: Array<{ remetente: 'usuario' | 'ia'; texto: string }>;
+      usarBuscaWeb?: boolean;
+    }
+  ): Promise<{
+    resposta: string;
+    fontes?: Array<{ url: string; title?: string }>;
+    modelo?: string;
+    diagnostico?: { colaboradoresAtivos: number; alertasCount: number };
+  }> {
     return requestJson(
       '/api/ai/consultar',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pergunta, contexto }),
+        body: JSON.stringify({
+          pergunta,
+          contexto,
+          historico: opcoes?.historico || [],
+          usarBuscaWeb: Boolean(opcoes?.usarBuscaWeb),
+        }),
       },
       'consultar assistente IA de DP'
     );

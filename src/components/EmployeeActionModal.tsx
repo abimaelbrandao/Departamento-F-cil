@@ -122,8 +122,8 @@ export const EmployeeActionModal: React.FC<Props> = ({
   const [centroDeCusto, setCentroDeCusto] = useState('');
   const [salarioBase, setSalarioBase] = useState<number>(0);
   const [tipoSalario, setTipoSalario] = useState<'MENSALISTA' | 'HORISTA'>('MENSALISTA');
-  const [jornadaHorasSemanais, setJornadaHorasSemanais] = useState<number>(44);
-  const [divisorHoras, setDivisorHoras] = useState<number>(220);
+  const [jornadaHorasSemanais, setJornadaHorasSemanais] = useState<number>(42);
+  const [divisorHoras, setDivisorHoras] = useState<number>(210);
   const [escala, setEscala] = useState('');
   const [optanteFGTS, setOptanteFGTS] = useState<boolean>(true);
   const [aliquotaFGTS, setAliquotaFGTS] = useState<number>(0.08);
@@ -217,8 +217,8 @@ export const EmployeeActionModal: React.FC<Props> = ({
       setCentroDeCusto(empregado.centroDeCusto || '');
       setSalarioBase(empregado.salarioBase || 0);
       setTipoSalario(empregado.tipoSalario || 'MENSALISTA');
-      setJornadaHorasSemanais(empregado.jornadaHorasSemanais || 44);
-      setDivisorHoras(empregado.divisorHoras || 220);
+      setJornadaHorasSemanais(empregado.jornadaHorasSemanais || 42);
+      setDivisorHoras(empregado.divisorHoras || 210);
       setEscala(empregado.escala || '');
       setOptanteFGTS(empregado.optanteFGTS !== false);
       setAliquotaFGTS(empregado.aliquotaFGTS ?? 0.08);
@@ -359,8 +359,8 @@ export const EmployeeActionModal: React.FC<Props> = ({
         centroDeCusto: centroDeCusto.trim(),
         salarioBase: Number(salarioBase) || 0,
         tipoSalario,
-        jornadaHorasSemanais: Number(jornadaHorasSemanais) || 44,
-        divisorHoras: Number(divisorHoras) || 220,
+        jornadaHorasSemanais: Number(jornadaHorasSemanais) || 42,
+        divisorHoras: Number(divisorHoras) || 210,
         escala: escala.trim(),
         optanteFGTS,
         aliquotaFGTS: vinculo === 'APRENDIZ' ? 0.02 : Number(aliquotaFGTS) || 0.08,
@@ -732,7 +732,7 @@ export const EmployeeActionModal: React.FC<Props> = ({
                     </div>
                     <div className="col-span-2">
                       <span className="text-[10px] text-slate-400 block">Escala de Trabalho:</span>
-                      <span className="text-slate-800 dark:text-slate-200">{empregado.escala || '44h semanais'}</span>
+                      <span className="text-slate-800 dark:text-slate-200">{empregado.escala || '42h semanais (5x2)'}</span>
                     </div>
                     <div className="col-span-2 flex flex-wrap gap-1.5 pt-1">
                       <span className="px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200">
@@ -1266,21 +1266,25 @@ export const EmployeeActionModal: React.FC<Props> = ({
                       </select>
                     </div>
                     <div>
-                      <label className={labelClass}>Jornada Semanal / Divisor</label>
+                      <label className={labelClass}>Jornada Semanal / Divisor (EC 141/2026)</label>
                       <div className="flex gap-1.5">
                         <input
                           type="number"
                           value={jornadaHorasSemanais}
-                          onChange={e => setJornadaHorasSemanais(Number(e.target.value))}
+                          onChange={e => {
+                            const h = Number(e.target.value);
+                            setJornadaHorasSemanais(h);
+                            if (h > 0) setDivisorHoras(Math.round(h * 5));
+                          }}
                           className={`${inputClass} text-center`}
-                          title="Horas semanais"
+                          title="Horas semanais (teto vigente 42h)"
                         />
                         <input
                           type="number"
                           value={divisorHoras}
                           onChange={e => setDivisorHoras(Number(e.target.value))}
                           className={`${inputClass} text-center font-mono`}
-                          title="Divisor mensal (ex: 220)"
+                          title="Divisor mensal (ex: 210 para 42h, 200 para 40h)"
                         />
                       </div>
                     </div>
@@ -1292,9 +1296,14 @@ export const EmployeeActionModal: React.FC<Props> = ({
                       type="text"
                       value={escala}
                       onChange={e => setEscala(e.target.value)}
-                      placeholder="Ex: Segunda a Sexta (08:00 às 17:48)"
+                      placeholder="Ex: 5x2 — Segunda a Sexta (08:00 às 17:24 • 2 folgas)"
                       className={inputClass}
                     />
+                    {(Number(jornadaHorasSemanais) > 42 || /6\s*x\s*1/i.test(escala)) && (
+                      <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-1.5">
+                        EC 141/2026 (desde 16/12/2026): a escala 6x1 foi extinta e o teto semanal vigente é 42h (divisor 210h) com 2 folgas semanais, sem redução salarial.
+                      </p>
+                    )}
                   </div>
 
                   <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-3">

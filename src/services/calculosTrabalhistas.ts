@@ -72,6 +72,18 @@ export const PERCENTUAIS_TRABALHISTAS = {
   decimoTerceiroPrimeiraParcela: 50, // 50% até 30/nov (Lei 4.749/65)
 };
 
+// Emenda Constitucional nº 141/2026 — Extinção da escala 6x1 e transição de jornada (vigência 16/12/2026)
+export const JORNADA_EC_141_2026 = {
+  vigenciaEtapa1: '2026-12-16',
+  maxHorasSemanais2026: 42,
+  divisorMensal2026: 210,
+  vigenciaEtapa2: '2027-12-16',
+  maxHorasSemanais2027: 40,
+  divisorMensal2027: 200,
+  folgasSemanaisMinimas: 2,
+  escala6x1Extinta: true,
+};
+
 // Tabela de redução de férias por faltas injustificadas (Art. 130 da CLT)
 export const TABELA_REDUCAO_FERIAS_FALTAS = [
   { faltasMin: 0, faltasMax: 5, diasDireito: 30, descricao: 'Até 5 faltas: 30 dias corridos' },
@@ -281,7 +293,7 @@ export function calcularValorRubricaEvento(params: {
   }
 
   const salario = empregado?.salarioBase || 0;
-  const divisor = empregado?.divisorHoras || 220;
+  const divisor = empregado?.divisorHoras || JORNADA_EC_141_2026.divisorMensal2026;
   const valorHora = salario / divisor;
   const valorDia = salario / 30;
   const ref = Number(referencia) || 0;
@@ -544,7 +556,7 @@ export function processarFolhaEmpregado(
   opcoes13?: OpcoesCalculo13
 ): FolhaEmpregado {
   const itens: ItemCalculadoFolha[] = [];
-  const divisor = empregado.divisorHoras || 220;
+  const divisor = empregado.divisorHoras || JORNADA_EC_141_2026.divisorMensal2026;
   const salarioBase = Number(empregado.salarioBase || 0);
   const salarioHora = salarioBase / divisor;
   const salarioDia = salarioBase / 30;
@@ -1014,7 +1026,7 @@ export function processarFolhaEmpregado(
               ? 'Remuneração de sócio/diretor sem vínculo empregatício CLT (11% INSS contribuinte individual; sem FGTS).'
               : ehEstagio
               ? 'Vínculo de estágio (Lei 11.788/2008): não incide INSS nem FGTS obrigatório.'
-              : `Jornada: ${empregado.jornadaHorasSemanais || 44}h semanais (divisor ${divisor}h)`
+              : `Jornada: ${empregado.jornadaHorasSemanais || JORNADA_EC_141_2026.maxHorasSemanais2026}h semanais (divisor ${divisor}h)`
           ]
         : [
             `${ehDiretor ? 'Pró-Labore contratual fixado' : 'Salário base mensal fixo'}: R$ ${salarioBase.toFixed(2)}`,
@@ -1022,7 +1034,7 @@ export function processarFolhaEmpregado(
               ? 'Remuneração de sócio/diretor sem vínculo empregatício CLT (11% INSS contribuinte individual; sem FGTS).'
               : ehEstagio
               ? 'Vínculo de estágio (Lei 11.788/2008): não incide INSS nem FGTS obrigatório.'
-              : `Jornada: ${empregado.jornadaHorasSemanais || 44}h semanais (divisor ${divisor}h)`
+              : `Jornada: ${empregado.jornadaHorasSemanais || JORNADA_EC_141_2026.maxHorasSemanais2026}h semanais (divisor ${divisor}h)`
           ],
       baseCalculo: salarioBase,
       aliquotasOuFatores: propAdm.proporcionalAdmissao

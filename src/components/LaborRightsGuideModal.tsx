@@ -96,7 +96,7 @@ export const LaborRightsGuideModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 Direitos Trabalhistas &amp; Alíquotas Exatas (Vigência 2026)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Parâmetros oficiais CLT, Portaria MPS/MF nº 13/2026 e Lei nº 15.270/2025 aplicados pelo motor de cálculo
+                Parâmetros oficiais CLT, EC nº 141/2026 (42h/210h e fim da 6x1), Portaria MPS/MF nº 13/2026 e Lei nº 15.270/2025
               </p>
             </div>
           </div>
@@ -111,7 +111,7 @@ export const LaborRightsGuideModal: React.FC<Props> = ({ isOpen, onClose }) => {
         </div>
 
         {/* Faixa de Resumo de Referência 2026 */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 px-6 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 text-xs">
           <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
             <span className="text-[10px] font-bold uppercase text-slate-400 block">Salário Mínimo 2026</span>
             <span className="font-mono font-black text-slate-900 dark:text-slate-100 text-sm">
@@ -134,6 +134,15 @@ export const LaborRightsGuideModal: React.FC<Props> = ({ isOpen, onClose }) => {
             <span className="text-[10px] font-bold uppercase text-slate-400 block">Salário-Família 2026</span>
             <span className="font-mono font-black text-amber-700 dark:text-amber-400 text-sm">
               {formatarMoeda(VALOR_COTA_SALARIO_FAMILIA)} (até {formatarMoeda(LIMITE_SALARIO_FAMILIA)})
+            </span>
+          </div>
+          <div className="p-2.5 bg-indigo-50/70 dark:bg-indigo-950/40 rounded-xl border border-indigo-200 dark:border-indigo-800 col-span-2 sm:col-span-1">
+            <span className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400 block">Jornada EC 141/2026</span>
+            <span className="font-mono font-black text-indigo-900 dark:text-indigo-200 text-xs block">
+              42h/sem • Div. 210h
+            </span>
+            <span className="text-[10px] text-indigo-700 dark:text-indigo-300 block">
+              Fim da 6x1 (40h em 12/2027)
             </span>
           </div>
         </div>
