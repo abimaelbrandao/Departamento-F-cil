@@ -2457,10 +2457,14 @@ app.use((req, res, next) => {
     res.json(evento);
   });
 
-  // Assistente de IA Especialista em DP e CLT Brasileira via Gemini SDK + Base Determinística 2026
+  // Assistente de IA Especialista em DP e CLT Brasileira via Gemini Interactions API
   app.post('/api/ai/consultar', async (req, res) => {
-    const pergunta = String(req.body?.pergunta || '');
+    const pergunta = String(req.body?.pergunta || '').trim();
     const contexto = req.body?.contexto;
+    if (!pergunta) {
+      return res.status(400).json({ error: 'Informe uma pergunta para consultar o assistente.' });
+    }
+
     const baseRegras2026 = `Tabelas e Alíquotas Oficiais Vigentes 2026:
 - Salário Mínimo Nacional 2026: R$ ${SALARIO_MINIMO_NACIONAL.toFixed(2).replace('.', ',')}
 - INSS 2026 (Portaria MPS/MF nº 13/2026): até R$ 1.621,00 (7,5%) | R$ 1.621,01 a R$ 2.902,84 (9%, ded. R$ 24,32) | R$ 2.902,85 a R$ 4.354,27 (12%, ded. R$ 111,40) | R$ 4.354,28 a R$ ${TETO_INSS.toFixed(2).replace('.', ',')} (14%, ded. R$ 198,49). Teto de desconto: R$ ${TETO_DESCONTO_INSS.toFixed(2).replace('.', ',')}. Pró-labore: 11%.
@@ -2470,37 +2474,23 @@ app.use((req, res, next) => {
 - Descontos & Benefícios: VT até 6% do salário base | PAT (VR/VA) até 20% do custo do benefício | Consignado até 35% da remuneração líquida | Pensão Alimentícia dedutível do IRRF | Faltas e DSR perdidos.
 - FGTS & Rescisão: FGTS 8% CLT (2% Jovem Aprendiz), Multa 40% (sem justa causa) / 20% (Acordo Art. 484-A), Aviso Prévio Lei 12.506 (30 + 3 dias/ano até 90 dias), Art. 479 (50% dos dias restantes na rescisão antecipada de experiência), Férias + 1/3 (33,33%) com redução por faltas do Art. 130 CLT e Abono isento de INSS/IRRF.`;
 
-    const gerarRespostaDeterministica = (q: string) => {
-      const ql = q.toLowerCase();
-      if (ql.includes('inss') || ql.includes('previd')) {
-        return `**Tabela Progressiva do INSS 2026 (Portaria MPS/MF nº 13/2026):**\n\n- **Até R$ 1.621,00:** 7,5% (parcela a deduzir R$ 0,00)\n- **R$ 1.621,01 a R$ 2.902,84:** 9,0% (dedução R$ 24,32)\n- **R$ 2.902,85 a R$ 4.354,27:** 12,0% (dedução R$ 111,40)\n- **R$ 4.354,28 a R$ 8.475,55:** 14,0% (dedução R$ 198,49)\n- **Teto de contribuição 2026:** **R$ 988,09** (sobre o teto de R$ 8.475,55). Pró-labore/Contribuinte Individual retém **11%** (teto R$ 932,31).\n- **Salário-Família 2026:** **R$ 67,54** por filho elegível para remuneração até **R$ 1.980,38**.`;
-      }
-      if (ql.includes('irrf') || ql.includes('imposto de renda') || ql.includes('5.000') || ql.includes('5000')) {
-        return `**Regras Oficiais do IRRF 2026 (Lei nº 15.270/2025):**\n\n- **Isenção Ampliada até R$ 5.000,00:** Rendimentos tributáveis brutos mensais até **R$ 5.000,00** recebem o redutor adicional (até R$ 312,89), zerando o IRRF.\n- **Faixa de Transição (R$ 5.000,01 a R$ 7.350,00):** Aplica-se o redutor gradual \`978,62 - (0,133145 × Rendimento Tributável)\`.\n- **Tabela Progressiva Base:** Até R$ 2.428,80 (Isento) | 7,5% (-182,16) | 15,0% (-394,16) | 22,5% (-675,49) | 27,5% (-908,73).\n- **Deduções:** Desconto Simplificado mensal de **R$ 607,20** ou Deduções Legais (INSS + **R$ 189,59** por dependente + Pensão Alimentícia Judicial), adotando automaticamente o menor imposto.`;
-      }
-      if (ql.includes('insalubr') || ql.includes('periculos')) {
-        return `**Adicionais de Risco e Insalubridade (CLT Art. 192 e 193):**\n\n- **Periculosidade:** **30%** fixos sobre o **Salário Base** (Art. 193 §1º CLT). Integra base de INSS, IRRF, FGTS, Férias, 13º e Horas Extras (Súmula 132 TST).\n- **Insalubridade:** Calculada sobre o **Salário Mínimo Nacional 2026 (R$ 1.621,00)** nos percentuais de **10%** (Grau Mínimo = R$ 162,10), **20%** (Grau Médio = R$ 324,20) ou **40%** (Grau Máximo = R$ 648,40).\n- *Nota:* Em regra não se acumulam; o empregado opta pelo adicional mais vantajoso (Art. 193 §2º CLT).`;
-      }
-      return `**Orientação Oficial do Especialista em DP (Vigência 2026):**\n\nSobre a consulta: *"${q}"*\n\n${baseRegras2026}`;
-    };
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      return res.status(503).json({
+        error: 'Chave da API Gemini não configurada. Verifique a variável GEMINI_API_KEY em Settings > Secrets.',
+      });
+    }
 
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
-
-      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-        return res.json({
-          resposta: gerarRespostaDeterministica(pergunta),
-        });
-      }
-
       const { GoogleGenAI } = await import('@google/genai');
-      const ai = new GoogleGenAI({ apiKey });
-      const prompt = `Você é um Consultor Jurídico Trabalhista e Especialista Sênior em Departamento Pessoal no Brasil (CLT, eSocial, Previdência, FGTS Digital e Receita Federal).
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const systemInstruction = `Você é um Consultor Jurídico Trabalhista e Especialista Sênior em Departamento Pessoal no Brasil (CLT, eSocial, Previdência, FGTS Digital e Receita Federal).
 Use OBRIGATORIAMENTE os parâmetros oficiais vigentes de 2026 abaixo em todos os cálculos e respostas:
 ${baseRegras2026}
-
-Contexto do sistema Departamento Fácil: ${JSON.stringify(contexto || {})}
-Pergunta do usuário: "${pergunta}"
 
 Forneça uma resposta clara, técnica, precisa e prática em Português do Brasil com:
 1. Resumo direto e conclusivo com as porcentagens exatas
@@ -2508,17 +2498,38 @@ Forneça uma resposta clara, técnica, precisa e prática em Português do Brasi
 3. Regra de cálculo e incidências (INSS, IRRF, FGTS, DSR)
 4. Cuidados para o fechamento da folha e envio ao eSocial.`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
+      const userInput = `Contexto do sistema Departamento Fácil: ${JSON.stringify(contexto || {})}\nPergunta do usuário: "${pergunta}"`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: userInput,
+        system_instruction: systemInstruction,
+        store: false,
       });
 
-      res.json({ resposta: response.text });
+      const resposta = interaction.output_text?.trim();
+      if (!resposta) {
+        return res.status(502).json({
+          error: 'O modelo não retornou texto para esta consulta. Tente reformular a pergunta.',
+        });
+      }
+
+      res.json({ resposta });
     } catch (err: any) {
       console.error('Erro ao consultar Gemini:', err);
-      res.json({
-        resposta: gerarRespostaDeterministica(pergunta),
-      });
+      const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 502;
+      const rawMsg = typeof err?.message === 'string' ? err.message : '';
+      let errorMessage = 'Não foi possível consultar o assistente de IA no momento.';
+
+      if (status === 403 || rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('API_KEY_INVALID')) {
+        errorMessage = 'Chave da API Gemini inválida ou sem permissão. Verifique em Settings > Secrets.';
+      } else if (status === 429 || rawMsg.includes('RESOURCE_EXHAUSTED')) {
+        errorMessage = 'Limite de requisições da API Gemini atingido no momento. Aguarde instantes e tente novamente.';
+      } else if (status === 404 || rawMsg.includes('NOT_FOUND')) {
+        errorMessage = 'Modelo de IA indisponível na configuração atual.';
+      }
+
+      res.status(status).json({ error: errorMessage });
     }
   });
 

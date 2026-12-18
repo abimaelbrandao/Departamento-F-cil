@@ -32,10 +32,13 @@ export const AIAssistantModal: React.FC<Props> = ({ isOpen, onClose, competencia
     try {
       const res = await api.consultarIA(texto, { competencia: competenciaAtual });
       setMensagens([...novas, { remetente: 'ia', texto: res.resposta }]);
-    } catch {
+    } catch (err: any) {
       setMensagens([
         ...novas,
-        { remetente: 'ia', texto: 'Houve um erro ao processar a consulta. Verifique sua conexão.' },
+        {
+          remetente: 'ia',
+          texto: err?.message || 'Houve um erro ao processar a consulta. Verifique sua conexão.',
+        },
       ]);
     } finally {
       setCarregando(false);
