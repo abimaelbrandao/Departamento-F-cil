@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { AsyncLocalStorage } from 'async_hooks';
 import dotenv from 'dotenv';
+import { GoogleGenAI } from '@google/genai';
 import { RUBRICAS_SISTEMA } from '../data/initialData';
 import {
   processarFolhaEmpregado,
@@ -34,6 +35,8 @@ const IS_SERVERLESS = Boolean(
 const DATA_DIR = IS_SERVERLESS ? '/tmp' : path.join(process.cwd(), 'data');
 const WORKSPACES_DIR = path.resolve(DATA_DIR, 'workspaces');
 
+const DEFAULT_FIREBASE_PROJECT_ID = 'magnificent-courier-bskhn';
+
 function carregarFirebaseProjectId(): string {
   const fromEnv = (process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || '').trim();
   if (fromEnv) return fromEnv;
@@ -48,7 +51,7 @@ function carregarFirebaseProjectId(): string {
   } catch (err) {
     console.warn('Aviso ao ler firebase-applet-config.json:', err);
   }
-  return '';
+  return DEFAULT_FIREBASE_PROJECT_ID;
 }
 
 const FIREBASE_PROJECT_ID = carregarFirebaseProjectId();
@@ -491,11 +494,27 @@ app.use((req, res, next) => {
 
   // API Routes
   app.get('/api/status', (_req, res) => {
-    res.json({ ok: true, version: '1.0.0', time: new Date().toISOString() });
+    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+    res.json({
+      ok: true,
+      version: '1.0.0',
+      time: new Date().toISOString(),
+      serverless: IS_SERVERLESS,
+      firebaseConfigured: Boolean(FIREBASE_PROJECT_ID),
+      geminiConfigured: Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY'),
+    });
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, version: '1.0.0', time: new Date().toISOString() });
+    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+    res.json({
+      ok: true,
+      version: '1.0.0',
+      time: new Date().toISOString(),
+      serverless: IS_SERVERLESS,
+      firebaseConfigured: Boolean(FIREBASE_PROJECT_ID),
+      geminiConfigured: Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY'),
+    });
   });
 
   // Middleware de autenticação e isolamento de workspace por usuário Firebase
@@ -2641,12 +2660,12 @@ app.use((req, res, next) => {
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
       return res.status(503).json({
-        error: 'Chave da API Gemini não configurada. Verifique a variável GEMINI_API_KEY em Settings > Secrets.',
+        error:
+          'Chave da API Gemini não configurada no servidor. Configure a variável GEMINI_API_KEY nas variáveis de ambiente (Vercel > Settings > Environment Variables ou Secrets).',
       });
     }
 
     try {
-      const { GoogleGenAI } = await import('@google/genai');
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
@@ -2699,7 +2718,7 @@ ${JSON.stringify(diagnosticoSnapshot, null, 2)}`;
           system_instruction: systemInstruction,
           generation_config: {
             thinking_level: 'minimal',
-            max_output_tokens: 1100,
+            max_output_tokens: 800,
           },
           ...(withSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
           store: false,

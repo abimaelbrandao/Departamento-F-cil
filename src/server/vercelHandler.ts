@@ -1,4 +1,4 @@
-import app from '../src/server/app';
+import app from './app';
 
 export const maxDuration = 60;
 
@@ -23,6 +23,9 @@ export default function handler(req: any, res: any) {
         const remainingQuery = parsed.searchParams.toString();
         const cleanPath = normalizedPath.replace(/^\/+/, '');
         req.url = `/api/${cleanPath}${remainingQuery ? `?${remainingQuery}` : ''}`;
+      } else if (parsed.pathname === '/api/index.cjs' || parsed.pathname === '/api/index') {
+        const remainingQuery = parsed.searchParams.toString();
+        req.url = `/api${remainingQuery ? `?${remainingQuery}` : ''}`;
       } else if (!parsed.pathname.startsWith('/api')) {
         req.url = `/api${rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`}`;
       }
@@ -56,12 +59,19 @@ export default function handler(req: any, res: any) {
       }
     } catch (err: any) {
       console.error('[Vercel API Handler Error]:', err);
-      if (!res.headersSent) {
-        res.status(500).json({
-          error: typeof err?.message === 'string'
-            ? err.message
-            : 'Erro interno ao processar requisição na função serverless.',
-        });
+      if (res && !res.headersSent) {
+        res.statusCode = 500;
+        if (typeof res.setHeader === 'function') {
+          res.setHeader('Content-Type', 'application/json');
+        }
+        res.end(
+          JSON.stringify({
+            error:
+              typeof err?.message === 'string'
+                ? err.message
+                : 'Erro interno ao processar requisição na função serverless.',
+          })
+        );
       }
       done();
     }
