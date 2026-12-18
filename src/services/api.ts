@@ -649,10 +649,13 @@ async function requestJson<T>(
       if (errPayload) {
         const isPlatformErrorObj =
           typeof errPayload.error === 'object' && errPayload.error !== null;
-        const msg = extractErrorMessage(
+        let msg = extractErrorMessage(
           errPayload,
           `Erro HTTP ${res.status} ao ${actionDescription}`
         );
+        if (/^a server error has occurred$/i.test(msg)) {
+          msg = `O servidor demorou para responder ou sofreu uma falha temporária ao ${actionDescription} (HTTP ${res.status}). Tente novamente em alguns segundos.`;
+        }
         const error = new Error(msg) as any;
         error.status = res.status;
         error.vinculos = errPayload.vinculos;

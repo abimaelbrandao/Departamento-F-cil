@@ -2666,7 +2666,7 @@ SUAS MISSÕES PRINCIPAIS:
 ${baseConhecimentoTrabalhista2026}
 
 DIRETRIZES DE ESTILO:
-- Seja objetivo, estruturado, didático e prático em Português do Brasil.
+- Seja objetivo, estruturado, direto e prático em Português do Brasil (priorize clareza e síntese em ~250 a 450 palavras para resposta rápida).
 - Use títulos curtos, listas e tabelas em Markdown quando útil (especialmente ao projetar escalas).
 - Nunca invente leis ou alíquotas; cite artigos da CLT, EC 141/2026, Leis, Súmulas do TST e Portarias pertinentes.
 - Quando houver alertas reais no diagnóstico da empresa abaixo e a pergunta envolver gestão de DP, checklist ou pendências, destaque-os prioritariamente.`;
@@ -2697,6 +2697,10 @@ ${JSON.stringify(diagnosticoSnapshot, null, 2)}`;
           model,
           input: inputPayload,
           system_instruction: systemInstruction,
+          generation_config: {
+            thinking_level: 'minimal',
+            max_output_tokens: 1100,
+          },
           ...(withSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
           store: false,
         });
@@ -2704,6 +2708,7 @@ ${JSON.stringify(diagnosticoSnapshot, null, 2)}`;
 
       let interaction: any;
       let modeloUtilizado = 'gemini-3.5-flash-lite';
+      const inicioReqMs = Date.now();
 
       const getErrStatus = (e: any): number =>
         typeof e?.status === 'number'
@@ -2716,18 +2721,20 @@ ${JSON.stringify(diagnosticoSnapshot, null, 2)}`;
         { model: 'gemini-3.5-flash-lite', withSearch: usarBuscaWeb, delayMs: 0 },
       ];
       if (usarBuscaWeb) {
-        tentativas.push({ model: 'gemini-3.5-flash-lite', withSearch: false, delayMs: 250 });
+        tentativas.push({ model: 'gemini-3.5-flash-lite', withSearch: false, delayMs: 200 });
       }
-      tentativas.push({ model: 'gemini-3.5-flash-lite', withSearch: false, delayMs: 700 });
+      tentativas.push({ model: 'gemini-3.5-flash-lite', withSearch: false, delayMs: 400 });
       if (Date.now() >= hydrogenQuotaCooldownUntil) {
-        tentativas.push({ model: 'gemini-4-hydrogen', withSearch: false, delayMs: 900 });
+        tentativas.push({ model: 'gemini-4-hydrogen', withSearch: false, delayMs: 450 });
       }
-      tentativas.push({ model: 'gemini-3.5-flash-lite', withSearch: false, delayMs: 1500 });
 
       let lastErr: any = null;
       for (const t of tentativas) {
         if (t.model === 'gemini-4-hydrogen' && Date.now() < hydrogenQuotaCooldownUntil) {
           continue;
+        }
+        if (lastErr && Date.now() - inicioReqMs > (IS_SERVERLESS ? 7000 : 18000)) {
+          break;
         }
         if (t.delayMs > 0) {
           await new Promise(r => setTimeout(r, t.delayMs));
