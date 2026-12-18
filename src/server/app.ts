@@ -61,6 +61,7 @@ let certsCache: { certs: Record<string, string>; expiresAt: number } = {
 };
 
 const verifiedTokenCache = new Map<string, { uid: string; expiresAt: number }>();
+let hydrogenQuotaCooldownUntil = 0;
 
 async function obterCertificadosFirebase(forceRefresh: boolean = false): Promise<Record<string, string>> {
   const agora = Date.now();
@@ -2702,7 +2703,7 @@ ${JSON.stringify(diagnosticoSnapshot, null, 2)}`;
       };
 
       let interaction: any;
-      let modeloUtilizado = 'gemini-4-hydrogen';
+      let modeloUtilizado = 'gemini-3.5-flash-lite';
 
       const getErrStatus = (e: any): number =>
         typeof e?.status === 'number'
@@ -2712,13 +2713,22 @@ ${JSON.stringify(diagnosticoSnapshot, null, 2)}`;
           : 0;
 
       const tentativas: Array<{ model: string; withSearch: boolean; delayMs: number }> = [
-        { model: 'gemini-4-hydrogen', withSearch: usarBuscaWeb, delayMs: 0 },
-        { model: 'gemini-3.5-flash-lite', withSearch: false, delayMs: 600 },
-        { model: 'gemini-4-hydrogen', withSearch: false, delayMs: 1400 },
+        { model: 'gemini-3.5-flash-lite', withSearch: usarBuscaWeb, delayMs: 0 },
       ];
+      if (usarBuscaWeb) {
+        tentativas.push({ model: 'gemini-3.5-flash-lite', withSearch: false, delayMs: 250 });
+      }
+      tentativas.push({ model: 'gemini-3.5-flash-lite', withSearch: false, delayMs: 700 });
+      if (Date.now() >= hydrogenQuotaCooldownUntil) {
+        tentativas.push({ model: 'gemini-4-hydrogen', withSearch: false, delayMs: 900 });
+      }
+      tentativas.push({ model: 'gemini-3.5-flash-lite', withSearch: false, delayMs: 1500 });
 
       let lastErr: any = null;
       for (const t of tentativas) {
+        if (t.model === 'gemini-4-hydrogen' && Date.now() < hydrogenQuotaCooldownUntil) {
+          continue;
+        }
         if (t.delayMs > 0) {
           await new Promise(r => setTimeout(r, t.delayMs));
         }
@@ -2730,6 +2740,10 @@ ${JSON.stringify(diagnosticoSnapshot, null, 2)}`;
         } catch (errTry: any) {
           lastErr = errTry;
           const st = getErrStatus(errTry);
+          const msgTry = typeof errTry?.message === 'string' ? errTry.message : '';
+          if (t.model === 'gemini-4-hydrogen' && (st === 429 || msgTry.includes('Rate limit exceeded'))) {
+            hydrogenQuotaCooldownUntil = Date.now() + 60 * 60 * 1000;
+          }
           const podeTentarProximo =
             st === 503 || st === 500 || st === 429 || (t.withSearch && (st === 403 || st === 400));
           if (!podeTentarProximo) {
