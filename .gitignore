@@ -9,3 +9,4 @@
 .aistudio/
 /data/
 !src/data/
+/.vercel/

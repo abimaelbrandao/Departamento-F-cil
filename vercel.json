@@ -1,19 +1,7 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
-  "functions": {
-    "api/index.cjs": {
-      "maxDuration": 60,
-      "includeFiles": "firebase-applet-config.json"
-    }
-  },
-  "rewrites": [
-    {
-      "source": "/api/(.*)",
-      "destination": "/api/index.cjs?__path=$1"
-    },
-    {
-      "source": "/(.*)",
-      "destination": "/index.html"
-    }
-  ]
+  "framework": null,
+  "buildCommand": "vite build && node scripts/build-vercel-api.mjs",
+  "outputDirectory": ".vercel/output"
 }
