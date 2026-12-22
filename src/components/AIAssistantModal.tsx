@@ -654,9 +654,9 @@ export const AIAssistantModal: React.FC<Props> = ({
                     key={idx}
                     onClick={() => enviarMensagem(item)}
                     disabled={carregando}
-                    className="text-[11px] bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 rounded-lg transition-colors text-left line-clamp-2 disabled:opacity-50"
+                    className="text-[11px] bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 px-2.5 py-2 rounded-lg transition-colors text-left disabled:opacity-50"
                   >
-                    {item}
+                    <span className="line-clamp-2 leading-snug">{item}</span>
                   </button>
                 ))}
               </div>

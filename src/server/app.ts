@@ -492,28 +492,42 @@ app.use((req, res, next) => {
   return jsonBodyParser(req, res, next);
 });
 
+  function obterGeminiApiKey(): string {
+    const candidates = [
+      process.env.GEMINI_API_KEY,
+      process.env.GOOGLE_API_KEY,
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    ];
+    for (const raw of candidates) {
+      if (typeof raw !== 'string') continue;
+      const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
+      if (cleaned && cleaned !== 'MY_GEMINI_API_KEY') {
+        return cleaned;
+      }
+    }
+    return '';
+  }
+
   // API Routes
   app.get('/api/status', (_req, res) => {
-    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
     res.json({
       ok: true,
       version: '1.0.0',
       time: new Date().toISOString(),
       serverless: IS_SERVERLESS,
       firebaseConfigured: Boolean(FIREBASE_PROJECT_ID),
-      geminiConfigured: Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY'),
+      geminiConfigured: Boolean(obterGeminiApiKey()),
     });
   });
 
   app.get('/api/health', (_req, res) => {
-    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
     res.json({
       ok: true,
       version: '1.0.0',
       time: new Date().toISOString(),
       serverless: IS_SERVERLESS,
       firebaseConfigured: Boolean(FIREBASE_PROJECT_ID),
-      geminiConfigured: Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY'),
+      geminiConfigured: Boolean(obterGeminiApiKey()),
     });
   });
 
@@ -2657,11 +2671,11 @@ app.use((req, res, next) => {
 - Adequação imediata Dez/2026–Jan/2027: Migrar contratos de 44h/6x1 para no máx. 42h/210h e 5x2, atualizar jornadas no eSocial (S-2206) e preparar cronograma para 40h/200h em 16/12/2027.
 - Anual / Periódico: 1ª parcela 13º até 30/11; 2ª parcela 13º até 20/12; Aviso e pagamento de férias até 2 dias antes do início (Art. 145 CLT); Vencimento de 45+45 dias de experiência; ASOs periódicos (NR-7); PGR/PCMSO anuais.`;
 
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    const apiKey = obterGeminiApiKey();
+    if (!apiKey) {
       return res.status(503).json({
         error:
-          'Chave da API Gemini não configurada no servidor. Configure a variável GEMINI_API_KEY nas variáveis de ambiente (Vercel > Settings > Environment Variables ou Secrets).',
+          'Chave da API Gemini não configurada no servidor. Adicione a variável GEMINI_API_KEY em Vercel > Settings > Environment Variables (selecione Production) e clique em Redeploy.',
       });
     }
 
